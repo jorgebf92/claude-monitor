@@ -27,12 +27,17 @@ PRIOR_CAL = {"codex": {"5h": 12.0, "semana": 2.0}, "gemini": {"5h": 16.0, "seman
              "agy_claude": {"5h": 16.0, "semana": 4.0}}
 RUIDO_AGY = 0.3  # `agy usage` varía unas décimas entre lecturas seguidas: menos que esto no enseña nada
 # Puntos de cupo medidos (sumando ventanas o trabajos) a partir de los cuales la calibración propia vale
-MIN_PUNTOS = {"codex": 5.0, "agy": 1.0}
+MIN_PUNTOS = {"codex": 2.0, "agy": 1.0}
 PLAN_PRIOR_CODEX = "plus"  # el plan con que se midieron los valores de arranque de Codex
 # Sin trabajos medidos de ese modelo: se escala por su nivel de consumo
 MULT_CONSUMO = {"muy bajo": 0.4, "bajo": 0.6, "medio": 1.0, "alto": 1.8, "muy alto": 3.0}
 AGY_GRUPO = {"gemini": "Gemini Models", "agy_claude": "Claude and GPT models"}
 IGNORAR = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+
+
+def inicio(t):
+    """Cuándo empezó el intento actual de un trabajo (uno continuado tiene varios)."""
+    return t.get("inicio_intento") or t["inicio"]
 
 
 def mequiv(nuevo, cache, salida):
@@ -132,6 +137,27 @@ def _agy_usage_una(exe):
     return out
 
 
+_CORTE = re.compile(r"usage limit|rate[ _-]?limit|quota|resource[ _-]?exhausted|limit reached|"
+                    r"out of credits|insufficient credits|try again (?:at|in) ", re.I)
+
+
+def corte_por_cupo(texto, codigo):
+    """¿El agente se cortó por falta de cupo? Mira el final de su salida: el error de un agente que falló, o el
+    status de la salida json de agy (puede salir con código 0 y status de error)."""
+    cola = texto[-4000:]
+    if codigo != 0:
+        return bool(_CORTE.search(cola))
+    for ln in reversed(cola.splitlines()):
+        ln = ln.strip()
+        if ln.startswith("{") and '"status"' in ln:
+            try:
+                d = json.loads(ln)
+            except Exception:
+                continue
+            return d.get("status") not in (None, "SUCCESS") and bool(_CORTE.search(ln))
+    return False
+
+
 def agy_usage(veces=3):
     """{grupo: {"5h": queda %, "semana": queda %}} con `agy usage --json`, mediana de varias lecturas
     (una sola varía unas décimas). None si falla."""
@@ -176,22 +202,24 @@ def _baja(t, otros):
     antes, despues = (t.get("cupo_antes") or {}).get(grupo), (t.get("cupo_despues") or {}).get(grupo)
     if not antes or not despues:
         return None
-    fin = t.get("fin") or time.time()
-    if any(o["id"] != t["id"] and AGY_GRUPO.get(o["ia"]) == grupo and o["inicio"] < fin
-           and (o.get("fin") or time.time()) > t["inicio"] for o in otros):
+    fin, ini = t.get("fin") or time.time(), inicio(t)
+    if any(o["id"] != t["id"] and AGY_GRUPO.get(o["ia"]) == grupo and inicio(o) < fin
+           and (o.get("fin") or time.time()) > ini for o in otros):
         return None
     return {w: antes[w] - despues[w] for w in VENTANAS if w in antes and w in despues}
 
 
 # ---------------- Calibración: % de cupo por Mequiv ----------------
 def calibrar_codex(carpeta_cuenta, cache_file):
-    """% por Mequiv de una cuenta de Codex, ajustado con sus sesiones: en cada ventana, los Mequiv gastados
-    contra cuánto subió used_percent. Se guarda 1 día."""
+    """% por Mequiv de una cuenta de Codex, medido con sus sesiones. Se guarda 1 día.
+    used_percent va en enteros, pero el momento en que cambia de entero es exacto: en cada ventana se cuentan
+    los Mequiv gastados entre su primer cambio y el último, que son puntos enteros justos. Así basta una
+    ventana donde el contador cambió dos veces, aunque la cuenta tenga mucho cupo y suba despacio."""
     try:
         cache = json.load(open(cache_file, encoding="utf-8"))
     except Exception:
         cache = {}
-    c = cache.get("cal_codex_v2", {}).get(carpeta_cuenta)
+    c = cache.get("cal_codex_v3", {}).get(carpeta_cuenta)
     if c and time.time() - c.get("epoch", 0) < 86400:
         return c
     ev, plan = [], None
@@ -215,26 +243,31 @@ def calibrar_codex(carpeta_cuenta, cache_file):
     plan = next((e[4] for e in reversed(ev) if e[4]), None)  # el plan de la cuenta, según su sesión más nueva
     out = {"epoch": time.time(), "ventanas": 0, "plan": plan, "propia": {}}
     for w, i in (("5h", 2), ("semana", 3)):
-        vent = {}
+        vent = {}  # ventana -> [Mequiv acumulado, último entero, (acum, entero) del primer cambio, del último]
         for _, last, *lim in ev:
             v = lim[i - 2]
             if not v:
                 continue
-            x = vent.setdefault(v["resets_at"] // 600, [v["used_percent"], v["used_percent"], 0.0, 0])
-            x[1] = v["used_percent"]
+            x = vent.setdefault(v["resets_at"] // 600, [0.0, v["used_percent"], None, None])
             cache_t = last.get("cached_input_tokens", 0)
-            x[2] += mequiv(last["input_tokens"] - cache_t, cache_t, last.get("output_tokens", 0))
-            x[3] += 1
-        # Ventanas que no tocaron el tope (al 100 % ya no sube aunque se gaste más). used_percent va en enteros:
-        # hacen falta varios puntos sumados para que el error de redondeo no domine.
-        pares = [(x[2], x[1] - x[0]) for x in vent.values() if x[3] >= 5 and x[1] < 99 and x[2] > 0]
-        if sum(d for _, d in pares) >= MIN_PUNTOS["codex"]:
-            out[w] = round(sum(m * d for m, d in pares) / sum(m * m for m, _ in pares), 3)
-            out["ventanas"] += len(pares)
+            x[0] += mequiv(last["input_tokens"] - cache_t, cache_t, last.get("output_tokens", 0))
+            u = v["used_percent"]
+            if u != x[1] and u < 99:  # cambió de entero (al tope ya no sube aunque se gaste más)
+                x[2] = x[2] or (x[0], u)
+                x[3] = (x[0], u)
+            x[1] = u
+        tramos = [(x[3][0] - x[2][0], x[3][1] - x[2][1]) for x in vent.values()
+                  if x[2] and x[3][1] > x[2][1] and x[3][0] > x[2][0]]
+        puntos = sum(d for _, d in tramos)
+        if puntos >= MIN_PUNTOS["codex"]:
+            # mediana por ventana con 3 o más (una ventana rara no la mueve); si no, puntos sobre Mequiv
+            out[w] = round(statistics.median(d / m for m, d in tramos) if len(tramos) >= 3
+                           else puntos / sum(m for m, _ in tramos), 3)
+            out["ventanas"] += len(tramos)
             out["propia"][w] = True
         else:
             out[w] = PRIOR_CAL["codex"][w]
-    cache.setdefault("cal_codex_v2", {})[carpeta_cuenta] = out
+    cache.setdefault("cal_codex_v3", {})[carpeta_cuenta] = out
     try:
         json.dump(cache, open(cache_file, "w", encoding="utf-8"))
     except OSError:
@@ -243,7 +276,6 @@ def calibrar_codex(carpeta_cuenta, cache_file):
 
 
 def calibracion(ia, carpeta_cuenta, cache_file, historial):
-    """{5h, semana: % por Mequiv, base: de dónde sale}."""
     """{5h, semana: % por Mequiv, base: de dónde sale, sin_calibrar: si son valores de arranque de otro plan}."""
     if ia == "codex":
         c = calibrar_codex(carpeta_cuenta, cache_file)
@@ -279,9 +311,10 @@ def calibracion(ia, carpeta_cuenta, cache_file, historial):
 
 def por_unidad(ia, modelo, nivel, historial):
     """(Mequiv por unidad probable, alto, de dónde sale), con los trabajos ya medidos."""
-    def muestras(f):
+    def muestras(f):  # los cortados por cupo o continuados no gastaron lo de un trabajo entero en una IA
         return [t["consumo"]["mequiv"] / t["unidades"] for t in historial
-                if f(t) and (t.get("consumo") or {}).get("mequiv") is not None and t.get("unidades")]
+                if f(t) and (t.get("consumo") or {}).get("mequiv") is not None and t.get("unidades")
+                and not t.get("intentos") and t.get("estado") != "sin_cupo" and not t.get("corte_por_cupo")]
     for xs, base in ((muestras(lambda t: t["ia"] == ia and t.get("modelo") == modelo), "este modelo"),
                      (muestras(lambda t: t["ia"] == ia), "esta IA con otros modelos")):
         if len(xs) >= 3:

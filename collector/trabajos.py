@@ -16,7 +16,7 @@ DESACOPLADO = (0x00000008 | 0x00000200) if WIN else 0  # DETACHED_PROCESS | CREA
 IGNORAR_COPIA = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
                                        ".next", "*.pyc")
 MAX_COPIA = 300 * 1024 * 1024  # proyecto sin git más grande que esto: no se copia
-ACTIVOS = ("corriendo", "terminado")  # estados que mantienen la reserva
+ACTIVOS = ("corriendo", "terminado", "sin_cupo")  # estados que mantienen la reserva (y la copia)
 MEDIDAS = ("mequiv", "cupo_antes", "cupo_despues", "consumo", "consumo_error")  # lo que anota _medir
 IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)"}
 
@@ -245,6 +245,11 @@ def guardian(datos, tid):
             return
         t.update(fin=time.time(), codigo=codigo, estado="terminado" if codigo == 0 else "fallido",
                  nota="" if codigo == 0 else f"el agente salió con código {codigo}")
+        log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
+        if cupo.corte_por_cupo(log, codigo):
+            # Se quedó sin cupo: lo que alcanzó a hacer sigue en la copia y otra cuenta puede terminarlo
+            t.update(estado="sin_cupo", corte_por_cupo=True,
+                     nota="se cortó por falta de cupo: continúalo con continuar_trabajo en otra cuenta")
     except Exception as e:
         t.update(fin=time.time(), estado="fallido", nota=str(e)[:300])
     _guardar(datos, t)
@@ -265,7 +270,7 @@ def _carpeta_codex(t):
 def _medir(datos, t, jdir, ultimo):
     """Anota lo que gastó: tokens exactos y % de cada ventana de la cuenta."""
     if t["ia"] == "codex":
-        t["mequiv"] = cupo.tokens_codex(_carpeta_codex(t), t["carpeta"], t["inicio"])
+        t["mequiv"] = cupo.tokens_codex(_carpeta_codex(t), t["carpeta"], cupo.inicio(t))
     else:
         t["cupo_despues"] = cupo.agy_usage()
         log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
@@ -277,6 +282,54 @@ def _medir(datos, t, jdir, ultimo):
     otros = todos(datos)
     cal = cupo.calibracion(t["ia"], _carpeta_codex(t), os.path.join(datos, "cupo.json"), otros)
     t["consumo"] = cupo.medir(t, otros, cal)
+
+
+def continuar(datos, tid, ia, modelo, reparto, cuenta="", cuenta_dir=""):
+    """Relanza un trabajo que se cortó (por cupo u otro fallo) con otra IA o cuenta, sobre la misma copia:
+    lo ya hecho se conserva y el nuevo agente termina lo que falta. El intento anterior queda en «intentos»."""
+    t = _leer(datos, tid)
+    if t["estado"] not in ("sin_cupo", "fallido"):
+        raise Error(f"el trabajo está {t['estado']}: solo se continúa uno cortado (sin_cupo o fallido)")
+    if not os.path.isdir(t.get("copia") or ""):
+        raise Error("ya no hay copia de este trabajo")
+    if ia not in IAS:
+        raise Error("ia: codex, gemini o agy_claude")
+    modelo = (modelo or reparto.get(ia) or "").strip()
+    if ia != "codex" and not modelo:
+        raise Error("falta el modelo")
+    if modelo and not re.fullmatch(r"[\w.\-]+", modelo):
+        raise Error("nombre de modelo no válido")
+    jdir = os.path.join(_dir(datos), tid)
+    n = len(t.get("intentos") or []) + 1
+    previo = {k: t.get(k) for k in ("ia", "modelo", "cuenta", "estado", "nota", "consumo", "inicio_intento", "fin")}
+    previo["inicio_intento"] = previo["inicio_intento"] or t["inicio"]
+    t.setdefault("intentos", []).append(previo)
+    for nombre in ("salida.log", "respuesta.txt"):  # guardar lo del intento anterior
+        ruta = os.path.join(jdir, nombre)
+        if os.path.exists(ruta):
+            os.replace(ruta, os.path.join(jdir, f"{nombre}.intento{n}"))
+    hechos = [f"{e} {p}" for e, p in _cambios(t)]
+    base = open(os.path.join(jdir, "ENCARGO.md"), encoding="utf-8").read().split("\n---\nContinuación", 1)[0]
+    texto = (base + "\n---\nContinuación:\n"
+             f"- Otro agente empezó este encargo y se cortó ({previo['nota'] or previo['estado']}).\n"
+             "- Lo que alcanzó a cambiar ya está en la copia (mira `git diff` y `git status`): "
+             + (", ".join(hechos) if hechos else "no llegó a cambiar archivos") + ".\n"
+             "- Revisa lo hecho, corrígelo si quedó a medias y termina lo que falta. No lo rehagas desde cero.\n")
+    open(os.path.join(jdir, "ENCARGO.md"), "w", encoding="utf-8").write(texto)
+    for k in MEDIDAS + ("codigo", "pid", "corte_por_cupo"):
+        t.pop(k, None)
+    t.update(ia=ia, modelo=modelo, cuenta=cuenta, cuenta_dir=cuenta_dir, estado="corriendo", nota="",
+             fin=None, inicio_intento=time.time())
+    _guardar(datos, t)
+    py = sys.executable.replace("pythonw.exe", "python.exe")
+    widget = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget.pyw")
+    g = subprocess.Popen([py, widget, "--ctl", "_guardian", tid], cwd=jdir, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=(DESACOPLADO | NO_WIN) if WIN else 0, start_new_session=not WIN,
+                         env={**os.environ, "MONITOR_DATOS": datos})
+    t["pid_guardian"] = g.pid
+    _guardar(datos, t)
+    return t
 
 
 def _cambios(t):
@@ -299,6 +352,9 @@ def resumen(t):
     """Lo que el panel y Claude necesitan saber de un trabajo."""
     r = {k: t.get(k) for k in ("id", "ia", "modelo", "cuenta", "estado", "nota", "archivos", "proyecto", "inicio", "fin",
                                "modo", "rama")}
+    if t.get("intentos"):  # intentos anteriores (cortados): con qué IA y cuánto gastaron
+        r["intentos_previos"] = [{k: i.get(k) for k in ("ia", "modelo", "cuenta", "estado")}
+                                 | {"gasto_pct": (i.get("consumo") or {}).get("pct")} for i in t["intentos"]]
     r["nombre_ia"] = IAS.get(t["ia"], t["ia"])
     r["minutos"] = round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)
     if (t.get("consumo") or {}).get("pct"):

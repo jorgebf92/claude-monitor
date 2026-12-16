@@ -1746,6 +1746,12 @@ def ctl(accion, mantener_datos=False, args=()):
                     r["aviso_cupo"] = (f"Puede que no alcance el cupo: se estima {est['estimado_pct']}, queda "
                                        f"{est['queda_pct']}. Si responde «usage limit», delega lo que falte a otra cuenta.")
                 return r
+            if accion == "trabajo-continuar":  # id ia modelo [cuenta]
+                tid, ia, modelo, cuenta_nom = (args + [""] * 4)[:4]
+                cargar_cfg()
+                cuenta_nom, cuenta_dir = cuenta_delegar(ia, cuenta_nom)
+                t = trabajos.continuar(DATOS, tid, ia, modelo, reparto(), cuenta_nom, cuenta_dir)
+                return {**info, "ok": True, "trabajo": trabajos.resumen(t)}
             if accion == "trabajos":
                 return {**info, "ok": True, "trabajos": trabajos.estado(DATOS)}
             if accion == "trabajo":

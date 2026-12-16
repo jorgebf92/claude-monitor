@@ -36,7 +36,7 @@ export type TrabajoBreve = {
   modelo: string
   /** Cuenta extra de Codex con que corre; vacío = la principal. */
   cuenta?: string
-  estado: 'preparando' | 'corriendo' | 'terminado' | 'fallido' | 'aplicado' | 'descartado' | 'descartando'
+  estado: 'preparando' | 'corriendo' | 'terminado' | 'fallido' | 'sin_cupo' | 'aplicado' | 'descartado' | 'descartando'
   archivos: string[]
   nota: string
   proyecto: string

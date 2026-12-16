@@ -9,7 +9,7 @@ Tú coordinas y revisas; el volumen lo hacen otras IAs con **su** cupo, no el tu
 
 ## Antes de empezar
 
-1. Comprueba que existen las herramientas `delegar`, `estimar_cupo`, `trabajos`, `trabajo_diff`, `aplicar_trabajo` y `descartar_trabajo` (del plugin Monitor). Si no están, dilo y haz la tarea con subagentes normales, aplicando igual las reglas de abajo.
+1. Comprueba que existen las herramientas `delegar`, `estimar_cupo`, `continuar_trabajo`, `trabajos`, `trabajo_diff`, `aplicar_trabajo` y `descartar_trabajo` (del plugin Monitor). Si no están, dilo y haz la tarea con subagentes normales, aplicando igual las reglas de abajo.
 2. Llama a `opciones_delegar`: te da las IAs instaladas, sus cuentas con el cupo que les queda y sus modelos con el consumo.
 
 ### ¿Alcanza el cupo?
@@ -56,6 +56,7 @@ Un `delegar` por trabajo, con la **ia**, la **cuenta** y el **modelo** elegidos,
 2. `trabajo_diff(id)` y la skill **monitor:revisar-alcance**: cada línea debe trazar al encargo.
 3. Si pasa: `aplicar_trabajo(id)` (pide permiso a la persona) y corre los tests y el typecheck del proyecto. Si fallan, delega el arreglo a la misma IA con el error exacto, o arréglalo tú si es pequeño.
 4. Si no pasa: `descartar_trabajo(id)` y vuelve a delegar con un encargo más preciso.
+5. Si quedó en **sin_cupo** (se cortó por falta de cupo), no lo descartes: lo hecho sigue en su copia. Estima lo que falta en otra cuenta con `estimar_cupo`, pregunta a la persona con cuál seguir (como al delegar) y llama a `continuar_trabajo(id, ia, cuenta)`. El nuevo agente ve lo hecho y termina lo que falta; después se revisa como cualquier trabajo. Con /loop sin nadie que responda, sigue con la cuenta recomendada y dilo en el reporte.
 
 Nunca apliques dos trabajos sin correr los tests entre uno y otro.
 

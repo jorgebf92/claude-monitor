@@ -244,7 +244,7 @@ function reglas(aqui: boolean) {
       ? ['Ahora no hay otras IAs disponibles (sin instalar o sin sesión iniciada): haz tú el trabajo, con respuestas breves, y para leer mucho usa un subagente barato (Haiku).']
       : []),
     'Antes de lanzar agentes, pregunta a la persona con qué cuenta y qué modelo corre cada uno (salvo que ya lo haya dicho en esta conversación): llama a opciones_delegar y haz una sola pregunta con opciones (AskUserQuestion), una por agente, con el cupo que le queda a cada cuenta y el consumo de cada modelo; marca como recomendada la que tenga más cupo y el modelo elegido en /monitor setup. Después pasa a delegar la cuenta y el modelo elegidos.',
-    'Antes de delegar cada trabajo, llama a estimar_cupo con su cuenta, modelo y archivos, y pon en la pregunta cuánto gastará (probable y alto) frente a lo que queda. Si no alcanza o alcanza justo, divide el trabajo: delega ahora solo los archivos de «ahora» (ordénalos antes por prioridad) con un encargo que diga que el resto va aparte, y lo de «despues» mándalo a una cuenta de «el_resto_cabe_en» o déjalo para cuando reinicie la ventana que limita; díselo a la persona. Si la estimación trae sin_calibrar (el plan de esa cuenta aún no está medido), no confíes en sus %: delega primero un trabajo pequeño de 1-2 archivos para medir y vuelve a estimar antes del grande.',
+    'Antes de delegar cada trabajo, llama a estimar_cupo con su cuenta, modelo y archivos, y pon en la pregunta cuánto gastará (probable y alto) frente a lo que queda. Si no alcanza o alcanza justo, divide el trabajo: delega ahora solo los archivos de «ahora» (ordénalos antes por prioridad) con un encargo que diga que el resto va aparte, y lo de «despues» mándalo a una cuenta de «el_resto_cabe_en» o déjalo para cuando reinicie la ventana que limita; díselo a la persona. Si aun así un trabajo queda en estado sin_cupo (se cortó por falta de cupo), no lo descartes: lo que hizo sigue en su copia; estima lo que falta en otra cuenta y llama a continuar_trabajo con ella (pregunta antes a la persona qué cuenta, como al delegar). Si la estimación trae sin_calibrar (el plan de esa cuenta aún no está medido), no confíes en sus %: delega primero un trabajo pequeño de 1-2 archivos para medir y vuelve a estimar antes del grande.',
     'Para que no se pisen: usa siempre la herramienta delegar (no lances codex/agy a mano en el proyecto). Cada trabajo corre en su propia copia y reserva sus archivos; manda en paralelo solo tareas cuyos archivos no se crucen y que no dependan una de otra.',
     'Al terminar un trabajo: trabajos (id) para ver qué cambió y si tocó algo fuera de su reserva, trabajo_diff para revisarlo y la skill monitor:revisar-alcance (cada línea debe trazar al encargo; más de un 20 % de cambios no pedidos = no se aplica), luego aplicar_trabajo de uno en uno corriendo los tests después de cada uno, o descartar_trabajo. Mientras un trabajo corre, no edites tú sus archivos reservados.',
     'Para una tarea grande (varios archivos, una épica, trabajo nocturno con /loop), sigue la skill monitor:orquestar.',
@@ -334,6 +334,21 @@ const HERRAMIENTAS = [
     isDestructive: true,
   },
   {
+    name: 'continuar_trabajo',
+    description:
+      'Continúa un trabajo que se cortó (estado sin_cupo o fallido) con otra IA o cuenta, sobre la misma copia: lo que ya hizo se conserva y el nuevo agente termina lo que falta. Usa la misma reserva de archivos. Antes estima lo que falta con estimar_cupo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude'] },
+        modelo: { type: 'string', description: 'Vacío: el elegido en /monitor setup.' },
+        cuenta: { type: 'string', description: 'Solo Codex. Vacío: la principal.' },
+      },
+      required: ['id', 'ia'],
+    },
+  },
+  {
     name: 'descartar_trabajo',
     description: 'Detiene un trabajo delegado si sigue corriendo, borra su copia y libera su reserva. El proyecto no cambia.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
@@ -360,6 +375,8 @@ async function atenderHerramienta($: EngineInterface, nombre: string, i: Record<
     r = await ctl($, 'trabajo-diff', [id], 60_000)
   } else if (nombre === 'aplicar_trabajo') {
     r = await ctl($, 'trabajo-aplicar', i.forzar === true ? [id, 'forzar'] : [id], 60_000)
+  } else if (nombre === 'continuar_trabajo') {
+    r = await ctl($, 'trabajo-continuar', [id, texto(i.ia), texto(i.modelo), texto(i.cuenta)], 60_000)
   } else if (nombre === 'descartar_trabajo') {
     r = await ctl($, 'trabajo-descartar', [id], 60_000)
   }
@@ -841,8 +858,8 @@ export const register: Register = (on, options) => {
             {(dato.trabajos ?? []).map(t => (
               <Box key={`t-${t.id}`} flexDirection="column">
                 <Box flexDirection="row" gap={1}>
-                  <Text color={t.estado === 'corriendo' ? 'suggestion' : t.estado === 'terminado' ? 'success' : t.estado === 'fallido' ? 'error' : 'inactive'}>
-                    {t.estado === 'corriendo' ? '●' : t.estado === 'terminado' ? '✔' : t.estado === 'fallido' ? '✖' : '·'}
+                  <Text color={t.estado === 'corriendo' ? 'suggestion' : t.estado === 'terminado' ? 'success' : t.estado === 'fallido' ? 'error' : t.estado === 'sin_cupo' ? 'warning' : 'inactive'}>
+                    {t.estado === 'corriendo' ? '●' : t.estado === 'terminado' ? '✔' : t.estado === 'fallido' ? '✖' : t.estado === 'sin_cupo' ? '⏸' : '·'}
                   </Text>
                   <Text weight="semibold">{t.ia}</Text>
                   <Text dimColor size="caption">
