@@ -234,7 +234,8 @@ function reglas(aqui: boolean) {
       ? ['Ahora no hay otras IAs disponibles (sin instalar o sin sesión iniciada): haz tú el trabajo, con respuestas breves, y para leer mucho usa un subagente barato (Haiku).']
       : []),
     'Para que no se pisen: usa siempre la herramienta delegar (no lances codex/agy a mano en el proyecto). Cada trabajo corre en su propia copia y reserva sus archivos; manda en paralelo solo tareas cuyos archivos no se crucen y que no dependan una de otra.',
-    'Al terminar un trabajo: trabajos (id) para ver qué cambió y si tocó algo fuera de su reserva, trabajo_diff para revisarlo, aplicar_trabajo de uno en uno corriendo los tests después de cada uno, o descartar_trabajo. Mientras un trabajo corre, no edites tú sus archivos reservados.',
+    'Al terminar un trabajo: trabajos (id) para ver qué cambió y si tocó algo fuera de su reserva, trabajo_diff para revisarlo y la skill monitor:revisar-alcance (cada línea debe trazar al encargo; más de un 20 % de cambios no pedidos = no se aplica), luego aplicar_trabajo de uno en uno corriendo los tests después de cada uno, o descartar_trabajo. Mientras un trabajo corre, no edites tú sus archivos reservados.',
+    'Para una tarea grande (varios archivos, una épica, trabajo nocturno con /loop), sigue la skill monitor:orquestar.',
     'Al reservar, piensa qué archivos auxiliares necesita la tarea además de los principales (__init__.py para que los tests se importen, configuración, fixtures, archivos de tipos) e inclúyelos: el agente respeta la reserva y no los crea por su cuenta. Si su respuesta dice que le faltó permiso para un archivo, créalo tú o vuelve a delegar con la reserva ampliada.',
     `Si delegar no está disponible: ${codex} o ${agy(r.gemini)}, siempre en una carpeta aparte.`,
     'Consumo relativo por token: Haiku muy bajo · Gemini Hydrogen bajo · Sonnet y Gemini Neon medio · Opus y Gemini Carbon alto · Fable y Mythos muy alto (el doble de Opus). Más esfuerzo (low→xhigh) = más tokens.',
@@ -284,7 +285,7 @@ const HERRAMIENTAS = [
   {
     name: 'aplicar_trabajo',
     description:
-      'Lleva al proyecto los cambios de un trabajo terminado y borra su copia. Se niega si tocó archivos fuera de su reserva (salvo forzar) o si esos archivos cambiaron en el proyecto mientras trabajaba. Después corre los tests.',
+      'Lleva al proyecto los cambios de un trabajo terminado y borra su copia. Antes revisa el diff con la skill monitor:revisar-alcance (solo lo pedido). Se niega si tocó archivos fuera de su reserva (salvo forzar) o si esos archivos cambiaron en el proyecto mientras trabajaba. Después corre los tests.',
     inputSchema: {
       type: 'object',
       properties: { id: { type: 'string' }, forzar: { type: 'boolean', description: 'Aplicar aunque haya tocado archivos fuera de la reserva o haya fallado.' } },

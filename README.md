@@ -74,6 +74,13 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 
 Al reservar, incluye también los archivos auxiliares que la tarea necesite (`__init__.py`, configuración): el agente respeta la reserva y no crea nada fuera de ella.
 
+El plugin trae además dos skills, que se instalan con él:
+
+| Skill | Para qué |
+|---|---|
+| `/monitor:orquestar <tarea>` | Reparte una tarea grande entre tus IAs por fases (diagnóstico, cambios de base, implementación en paralelo, revisión, documentación). Con `/loop`, trabaja de noche gastando el cupo de las otras IAs |
+| `/monitor:revisar-alcance` | Antes de aplicar un trabajo, comprueba que el diff haga solo lo pedido. Claude la usa por su cuenta antes de cada `aplicar_trabajo` |
+
 ## Dónde guarda cosas
 
 Todo en `~/monitor-widget/` (o la carpeta de la variable `MONITOR_DATOS`): `config.json` con tus ajustes, `estado.json` y `cuotas.json` con las lecturas, y `trabajos/` con las copias de los trabajos delegados. Las otras herramientas o sesiones pueden leer `cuotas.json` (`queda_pct` = lo que queda).
