@@ -176,6 +176,7 @@ def trabajos_recientes():
         for t in trabajos.todos(DATOS):
             if t["estado"] in trabajos.ACTIVOS or time.time() - (t.get("fin") or 0) < 3600:
                 out.append({"id": t["id"], "ia": trabajos.IAS.get(t["ia"], t["ia"]), "modelo": t.get("modelo") or "",
+                            "cuenta": t.get("cuenta") or "",
                             "estado": t["estado"], "archivos": t["archivos"], "nota": t.get("nota", ""),
                             "proyecto": os.path.basename(t["proyecto"]),
                             "minutos": round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)})
@@ -1477,6 +1478,55 @@ def modelos(refrescar=False):
     return out
 
 
+def cuenta_delegar(ia, nombre):
+    """Cuenta con la que corre un trabajo: (nombre, carpeta). Vacío = la principal.
+    Solo Codex tiene cuentas extra; Antigravity usa la sesión abierta en agy."""
+    import trabajos
+    nombre = (nombre or "").strip()
+    if nombre.lower() in ("", "principal"):
+        return "", ""
+    if ia != "codex":
+        raise trabajos.Error("Antigravity usa la cuenta con la que está abierta la sesión de agy: no se elige cuenta")
+    for _, carpeta, n in cuentas("codex")[1:]:
+        if n.lower() == nombre.lower():
+            return n, carpeta
+    extra = [n for _, _, n in cuentas("codex")[1:]]
+    raise trabajos.Error(f"no hay una cuenta de Codex «{nombre}». Cuentas: principal"
+                         + "".join(", " + n for n in extra))
+
+
+def opciones_delegar():
+    """Para preguntar antes de delegar: por IA instalada, sus cuentas con el cupo que queda y sus modelos."""
+    try:
+        cuotas = json.load(open(CUOTAS_FILE, encoding="utf-8")).get("cuotas", {})
+    except Exception:
+        cuotas = {}
+
+    def cupo(k5, k7):
+        q5, q7 = (cuotas.get(k5) or {}).get("queda_pct"), (cuotas.get(k7) or {}).get("queda_pct")
+        return {"queda_5h_pct": q5, "queda_semana_pct": q7}
+
+    m, r = modelos(), reparto()
+
+    def lista(xs):
+        return [{"id": x["id"], "consumo": x["consumo"], "uso": x["uso"]} for x in xs]
+
+    agy = m.get("agy") or []
+    out = {}
+    if shutil.which("codex"):
+        out["codex"] = {"cuentas": [{"cuenta": n or "principal", **cupo("codex5" + s, "codex7" + s)}
+                                    for s, _, n in cuentas("codex")],
+                        "modelos": lista(m.get("codex") or []), "modelo_por_defecto": r.get("codex") or "el de Codex"}
+    if shutil.which("agy"):
+        out["gemini"] = {"cuentas": [{"cuenta": "Antigravity", **cupo("gemini5", "gemini7")}],
+                         "modelos": lista([x for x in agy if x["id"].startswith("gemini")]),
+                         "modelo_por_defecto": r.get("gemini")}
+        out["agy_claude"] = {"cuentas": [{"cuenta": "Antigravity", **cupo("agy3p5", "agy3p7")}],
+                             "modelos": lista([x for x in agy if x["id"].startswith("claude-")]),
+                             "modelo_por_defecto": r.get("agy_claude")}
+    return out
+
+
 def reparto():
     return {**REPARTO_DEFECTO, **(CFG.get("reparto") or {})}
 
@@ -1615,16 +1665,21 @@ def ctl(accion, mantener_datos=False, args=()):
     elif accion in ("reparto-proyecto-add", "reparto-proyecto-del"):
         err = reparto_proyecto(accion[-3:], (args + [""])[0])
         return {**info, "ok": not err, "error": err or None}
+    elif accion == "opciones-delegar":
+        cargar_cfg()
+        return {**info, "ok": True, "opciones": opciones_delegar()}
     elif accion.startswith("trabajo") or accion == "_guardian":
         import trabajos
         try:
             if accion == "_guardian":
                 trabajos.guardian(DATOS, args[0])
                 return {**info, "ok": True}
-            if accion == "trabajo-delegar":  # ia modelo proyecto "a|b|carpeta/" encargo
-                ia, modelo, proyecto, archivos, encargo = (args + [""] * 5)[:5]
+            if accion == "trabajo-delegar":  # ia modelo proyecto "a|b|carpeta/" encargo [cuenta]
+                ia, modelo, proyecto, archivos, encargo, cuenta_nom = (args + [""] * 6)[:6]
                 cargar_cfg()
-                t = trabajos.delegar(DATOS, ia, modelo, encargo, archivos.split("|"), proyecto, reparto())
+                cuenta_nom, cuenta_dir = cuenta_delegar(ia, cuenta_nom)
+                t = trabajos.delegar(DATOS, ia, modelo, encargo, archivos.split("|"), proyecto, reparto(),
+                                     cuenta_nom, cuenta_dir)
                 return {**info, "ok": True, "trabajo": trabajos.resumen(t)}
             if accion == "trabajos":
                 return {**info, "ok": True, "trabajos": trabajos.estado(DATOS)}

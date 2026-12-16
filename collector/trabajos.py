@@ -125,8 +125,9 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
     return [exe, "-p", encargo, "--model", modelo, "--dangerously-skip-permissions", "--print-timeout", "45m"], None
 
 
-def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto):
-    """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano."""
+def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", cuenta_dir=""):
+    """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano.
+    cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME); vacío = la principal."""
     if ia not in IAS:
         raise Error("ia: codex, gemini o agy_claude")
     modelo = (modelo or reparto.get(ia) or "").strip()
@@ -160,7 +161,7 @@ def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto):
         except FileExistsError:
             continue
     raiz = _raiz_git(proyecto)
-    t = {"id": tid, "ia": ia, "modelo": modelo, "encargo": encargo, "archivos": archivos, "proyecto": proyecto,
+    t = {"id": tid, "ia": ia, "modelo": modelo, "cuenta": cuenta, "cuenta_dir": cuenta_dir, "encargo": encargo, "archivos": archivos, "proyecto": proyecto,
          "inicio": time.time(), "fin": None, "estado": "preparando", "nota": "", "pid": None}
     try:
         if raiz:
@@ -217,10 +218,13 @@ def guardian(datos, tid):
     ultimo = os.path.join(jdir, "respuesta.txt")
     try:
         cmd, entrada = _comando(t["ia"], t["modelo"], texto, t["carpeta"], ultimo)
+        env = dict(os.environ)
+        if t.get("cuenta_dir"):  # cuenta extra de Codex
+            env["CODEX_HOME"] = t["cuenta_dir"]
         with open(os.path.join(jdir, "salida.log"), "w", encoding="utf-8", errors="replace") as log:
             p = subprocess.Popen(cmd, cwd=t["carpeta"], stdin=subprocess.PIPE if entrada else subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                 errors="replace", creationflags=NO_WIN)
+                                 errors="replace", creationflags=NO_WIN, env=env)
             t["pid"] = p.pid
             _guardar(datos, t)
             if entrada:
@@ -255,7 +259,7 @@ def _cambios(t):
 
 def resumen(t):
     """Lo que el panel y Claude necesitan saber de un trabajo."""
-    r = {k: t.get(k) for k in ("id", "ia", "modelo", "estado", "nota", "archivos", "proyecto", "inicio", "fin",
+    r = {k: t.get(k) for k in ("id", "ia", "modelo", "cuenta", "estado", "nota", "archivos", "proyecto", "inicio", "fin",
                                "modo", "rama")}
     r["nombre_ia"] = IAS.get(t["ia"], t["ia"])
     r["minutos"] = round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)

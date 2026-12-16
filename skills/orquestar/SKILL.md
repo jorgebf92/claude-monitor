@@ -10,7 +10,16 @@ Tú coordinas y revisas; el volumen lo hacen otras IAs con **su** cupo, no el tu
 ## Antes de empezar
 
 1. Comprueba que existen las herramientas `delegar`, `trabajos`, `trabajo_diff`, `aplicar_trabajo` y `descartar_trabajo` (del plugin Monitor). Si no están, dilo y haz la tarea con subagentes normales, aplicando igual las reglas de abajo.
-2. Mira las cuotas en `cuotas.json` de la carpeta de datos del Monitor (`queda_pct` es lo que queda). Delega a las IAs que tengan cupo, en el orden que dan las reglas del Monitor en tu prompt. Si una responde «usage limit», pasa a la siguiente.
+2. Llama a `opciones_delegar`: te da las IAs instaladas, sus cuentas con el cupo que les queda y sus modelos con el consumo.
+
+### Preguntar cuenta y modelo
+Después del diagnóstico, cuando ya sabes qué trabajos vas a lanzar, **pregunta a la persona con qué cuenta y modelo corre cada uno**, en una sola pregunta con opciones (AskUserQuestion), una por trabajo (hasta 4; si son más, agrúpalos por IA):
+- En la pregunta, nombra el trabajo y los archivos que tocará.
+- Cada opción es una IA, con cuenta y modelo: «Codex · cuenta trabajo · gpt-5.5 (consumo medio) · quedan 80 % 5 h / 60 % semana».
+- Pon primero, como recomendada, la de más cupo con el modelo elegido en /monitor setup.
+- No ofrezcas una cuenta con 0 % en su ventana de 5 h.
+
+Si la persona ya dijo cuenta y modelo en esta conversación, no vuelvas a preguntar. Con /loop sin nadie que responda, usa lo que eligió la última vez y, si no eligió nada, lo recomendado; dilo en el reporte. Si una responde «usage limit», pasa a la siguiente con cupo y avisa.
 
 ## Fases
 
@@ -26,7 +35,7 @@ Tú coordinas y revisas; el volumen lo hacen otras IAs con **su** cupo, no el tu
 Lee lo necesario para entender el cambio. Si hay grafo de conocimiento o memoria disponibles, úsalos antes de leer archivos. Define los contratos (funciones, endpoints, tablas, props) y **la lista de archivos de cada trabajo**. Dos trabajos nunca comparten archivo; si lo hacen, uno espera a la siguiente ola.
 
 ### 2 y 3. Delegar
-Un `delegar` por trabajo, con:
+Un `delegar` por trabajo, con la **ia**, la **cuenta** y el **modelo** elegidos, y:
 - **encargo** completo: el agente no ve esta conversación. Incluye el contrato, el criterio de éxito, cómo correr los tests, «UTF-8 sin BOM», y que termine con el reporte de abajo.
 - **archivos**: los que toca **y los auxiliares** que necesite (`__init__.py`, configuración, fixtures, tipos). Lo que no reserves, el agente no lo crea.
 - Máximo 3 trabajos a la vez. Si `delegar` rechaza por choque de reserva, ese trabajo va en la ola siguiente.

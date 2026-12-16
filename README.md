@@ -66,7 +66,8 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 
 | Herramienta | Para qué |
 |---|---|
-| `delegar` | Manda un encargo a Codex, Gemini o Claude de Antigravity, con los archivos que puede tocar |
+| `opciones_delegar` | Lista tus cuentas con el cupo que les queda y los modelos con su consumo. Claude la usa para preguntarte con qué cuenta y modelo lanzar cada agente |
+| `delegar` | Manda un encargo a Codex, Gemini o Claude de Antigravity, con la cuenta y el modelo elegidos y los archivos que puede tocar |
 | `trabajos` | Lista los trabajos o muestra uno: qué cambió y si tocó algo fuera de su reserva |
 | `trabajo_diff` | El diff de un trabajo, para revisarlo |
 | `aplicar_trabajo` | Lleva los cambios a tu proyecto, uno por uno |

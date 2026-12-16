@@ -233,6 +233,7 @@ function reglas(aqui: boolean) {
     ...(ias.length === 0
       ? ['Ahora no hay otras IAs disponibles (sin instalar o sin sesión iniciada): haz tú el trabajo, con respuestas breves, y para leer mucho usa un subagente barato (Haiku).']
       : []),
+    'Antes de lanzar agentes, pregunta a la persona con qué cuenta y qué modelo corre cada uno (salvo que ya lo haya dicho en esta conversación): llama a opciones_delegar y haz una sola pregunta con opciones (AskUserQuestion), una por agente, con el cupo que le queda a cada cuenta y el consumo de cada modelo; marca como recomendada la que tenga más cupo y el modelo elegido en /monitor setup. Después pasa a delegar la cuenta y el modelo elegidos.',
     'Para que no se pisen: usa siempre la herramienta delegar (no lances codex/agy a mano en el proyecto). Cada trabajo corre en su propia copia y reserva sus archivos; manda en paralelo solo tareas cuyos archivos no se crucen y que no dependan una de otra.',
     'Al terminar un trabajo: trabajos (id) para ver qué cambió y si tocó algo fuera de su reserva, trabajo_diff para revisarlo y la skill monitor:revisar-alcance (cada línea debe trazar al encargo; más de un 20 % de cambios no pedidos = no se aplica), luego aplicar_trabajo de uno en uno corriendo los tests después de cada uno, o descartar_trabajo. Mientras un trabajo corre, no edites tú sus archivos reservados.',
     'Para una tarea grande (varios archivos, una épica, trabajo nocturno con /loop), sigue la skill monitor:orquestar.',
@@ -262,10 +263,19 @@ const HERRAMIENTAS = [
             'Archivos o carpetas (terminadas en /) que puede crear o cambiar, relativos al proyecto. Solo eso se le reserva: incluye también los auxiliares que la tarea necesita (__init__.py, configuración, fixtures), o el agente no podrá crearlos.',
         },
         proyecto: { type: 'string', description: 'Ruta absoluta de la carpeta del proyecto.' },
-        modelo: { type: 'string', description: 'Opcional. Por defecto, el elegido en /monitor setup.' },
+        modelo: { type: 'string', description: 'El que eligió la persona (ver opciones_delegar). Vacío: el elegido en /monitor setup.' },
+        cuenta: { type: 'string', description: 'Solo Codex: la cuenta que eligió la persona (ver opciones_delegar). Vacío: la principal.' },
       },
       required: ['ia', 'encargo', 'archivos', 'proyecto'],
     },
+    isDeferred: false,
+  },
+  {
+    name: 'opciones_delegar',
+    description:
+      'Antes de delegar: las IAs instaladas, sus cuentas con el cupo que queda (5 h y semana) y sus modelos con el nivel de consumo. Úsalo para preguntar a la persona con qué cuenta y modelo lanzar cada agente.',
+    inputSchema: { type: 'object', properties: {} },
+    isReadOnly: true,
     isDeferred: false,
   },
   {
@@ -308,7 +318,9 @@ async function atenderHerramienta($: EngineInterface, nombre: string, i: Record<
   let r: (Ctl & Record<string, unknown>) | null = null
   if (nombre === 'delegar') {
     const archivos = Array.isArray(i.archivos) ? i.archivos.map(texto).filter(a => a !== '') : []
-    r = await ctl($, 'trabajo-delegar', [texto(i.ia), texto(i.modelo), texto(i.proyecto), archivos.join('|'), texto(i.encargo)], 180_000)
+    r = await ctl($, 'trabajo-delegar', [texto(i.ia), texto(i.modelo), texto(i.proyecto), archivos.join('|'), texto(i.encargo), texto(i.cuenta)], 180_000)
+  } else if (nombre === 'opciones_delegar') {
+    r = await ctl($, 'opciones-delegar', [], 120_000)
   } else if (nombre === 'trabajos') {
     r = await ctl($, id ? 'trabajo' : 'trabajos', id ? [id] : [])
   } else if (nombre === 'trabajo_diff') {
@@ -801,7 +813,7 @@ export const register: Register = (on, options) => {
                   </Text>
                   <Text weight="semibold">{t.ia}</Text>
                   <Text dimColor size="caption">
-                    {`${t.modelo ? `${t.modelo} · ` : ''}${t.estado} · ${t.minutos} min · ${t.proyecto}`}
+                    {`${t.modelo ? `${t.modelo} · ` : ''}${t.cuenta ? `cuenta ${t.cuenta} · ` : ''}${t.estado} · ${t.minutos} min · ${t.proyecto}`}
                   </Text>
                 </Box>
                 <Box paddingLeft={2}>
