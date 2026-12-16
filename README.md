@@ -50,6 +50,16 @@ Claude revisará tu equipo, te dirá qué falta y te guiará paso a paso ([CONFI
 2. Pulsa **Configurar** (o `/monitor setup`) y arregla lo que salga en ❌.
 3. Elige si quieres el reparto entre IAs **en todas tus sesiones**, **solo en este proyecto** o no. También con `/monitor reglas todas | proyecto | sesion | off`.
 
+## Manejar el widget
+
+- **Mover:** arrastrar desde cualquier parte; recuerda la posición.
+- **Minimizar:** doble clic (o clic derecho → Minimizar) deja una sola línea con iconos y valores; doble clic otra vez para expandir.
+- **Plegar una sección:** clic en su título.
+- **Transparencia:** control 🔅 (30–100 %). **Día/noche:** botón ◐ o clic derecho.
+- **Actualizar ya / Salir:** clic derecho. `/widget` también lo enciende y apaga.
+
+El panel dentro de Claude se abre y cierra con `/monitor`.
+
 ## Cómo se usa el reparto
 
 Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el orden en que delegar, y usa estas herramientas:

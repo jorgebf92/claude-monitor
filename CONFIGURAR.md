@@ -97,3 +97,4 @@ Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo 
 1. Corre `--ctl diagnostico` una última vez y muestra qué quedó en ✅, ❌ y ➖.
 2. Dile a la persona que escriba `/monitor` para abrir el panel y `/widget` si quiere el widget flotante en el escritorio.
 3. Si algo quedó en ❌, deja el paso exacto que falta, en una línea.
+4. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).
