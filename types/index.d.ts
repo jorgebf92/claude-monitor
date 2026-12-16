@@ -1,0 +1,106 @@
+/** Una fila del monitor, tal como la escribe widget.pyw en estado.json. */
+export type Fila = {
+  icono: string
+  /** nombre del PNG en <datos>/iconos (versiones nuevas del recolector) */
+  img?: string
+  titulo: string
+  clave: string
+  txt: string
+  sub: string
+  pct: number | null
+  nivel: 'ok' | 'warn' | 'bad' | 'dim' | 'fg' | 'acc'
+}
+
+export type Seccion = {
+  id: string
+  icono: string
+  img?: string
+  titulo: string
+  resumen: string[]
+  filas: Fila[]
+}
+
+export type Estado = {
+  actualizado: string
+  epoch: number
+  pid: number
+  firma?: string
+  secciones: Seccion[]
+  /** Trabajos delegados en curso o de la última hora (collector/trabajos.py). */
+  trabajos?: TrabajoBreve[]
+}
+
+export type TrabajoBreve = {
+  id: string
+  ia: string
+  modelo: string
+  estado: 'preparando' | 'corriendo' | 'terminado' | 'fallido' | 'aplicado' | 'descartado' | 'descartando'
+  archivos: string[]
+  nota: string
+  proyecto: string
+  minutos: number
+}
+
+/** Un punto del diagnóstico (`widget.pyw --ctl diagnostico`). ok null: opcional, sin configurar. */
+export type Chequeo = {
+  id: string
+  grupo: string
+  nombre: string
+  ok: boolean | null
+  detalle: string
+  arreglo: string
+  instalar: boolean
+}
+
+export type Cuenta = { nombre: string; dir: string }
+
+export type Diagnostico = {
+  diagnostico: Chequeo[]
+  valores: Record<string, string | number>
+  cuentas: { claude: Cuenta[]; codex: Cuenta[] }
+}
+
+/** Un modelo al que tiene acceso una cuenta (`widget.pyw --ctl modelos`). */
+export type Modelo = {
+  id: string
+  nombre: string
+  consumo: 'muy bajo' | 'bajo' | 'medio' | 'alto' | 'muy alto' | 'sin dato'
+  precio: [number, number] | null
+  uso: string
+  orquestador: boolean
+}
+
+export type Reparto = {
+  umbral_pct: number
+  orquestador: string
+  subagente: string
+  codex: string
+  gemini: string
+  agy_claude: string
+  /**
+   * Dónde se aplican las reglas: '' sin elegir todavía; 'proyecto': solo en las carpetas de `proyectos`;
+   * 'sesion': solo en las sesiones donde se activan con /monitor reglas sesion.
+   */
+  alcance: '' | 'todas' | 'proyecto' | 'sesion' | 'ninguna'
+  proyectos: string[]
+}
+
+export type Catalogo = {
+  modelos: { epoch: number; avisos: string[]; claude: Modelo[]; codex: Modelo[]; agy: Modelo[] }
+  reparto: Reparto
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    monitor: {
+      estado: Shaped<Estado | null>
+      colapsadas: Shaped<string[]>
+      widgetEncendido: Shaped<boolean>
+      vista: Shaped<'datos' | 'setup'>
+      diag: Shaped<Diagnostico | null>
+      aviso: Shaped<string>
+      catalogo: Shaped<Catalogo | null>
+      reglasAqui: Shaped<boolean>
+    }
+  }
+}

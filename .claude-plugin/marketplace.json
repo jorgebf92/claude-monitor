@@ -1,0 +1,13 @@
+{
+  "name": "claude-monitor",
+  "owner": {
+    "name": "jorgebf92"
+  },
+  "plugins": [
+    {
+      "name": "monitor",
+      "source": "./",
+      "description": "Panel Monitor (PC, cuotas de IA y VPS) junto al chat, /monitor para abrirlo, /monitor setup para configurarlo y /widget para el widget flotante"
+    }
+  ]
+}

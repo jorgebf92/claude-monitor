@@ -1,0 +1,89 @@
+# Monitor: tus cuotas de IA y un reparto de trabajo que no se pisa
+
+Un mod para Claude Code que pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
+
+## Qué hace
+
+- **Panel Monitor** (`/monitor`): cuotas de 5 horas y semanales de cada servicio, con cuándo se renuevan; CPU, RAM, GPU y discos; salud del VPS. Se actualiza solo y no gasta tokens: los datos los recoge un pequeño programa en Python en tu equipo.
+- **Widget flotante** (`/widget`): el mismo monitor en una ventana siempre visible en el escritorio, con modo día y noche.
+- **Configuración guiada** (`/monitor setup`): revisa cada fuente con ✅ / ❌, dice el paso exacto para arreglar lo que falta e instala con un botón lo que se puede instalar.
+- **Reparto entre IAs**: eliges el modelo de cada servicio (con su consumo: muy bajo, bajo, medio, alto, muy alto) y desde qué porcentaje de cupo restante Claude pasa a modo ahorro. En ahorro, Claude solo planifica y revisa; el resto lo delega.
+- **Delegar sin pisarse**: cada encargo corre en su propia copia del proyecto (un worktree de git con rama propia, o una copia de la carpeta) y reserva los archivos que va a tocar. Dos trabajos nunca reservan el mismo archivo; al terminar, Claude revisa el diff y lo aplica solo si nadie cambió esos archivos mientras tanto. Cada delegación y cada cambio aplicado te piden permiso.
+- **Varias cuentas** de Codex y de Claude, cada una con su carpeta.
+
+## Requisitos
+
+- Claude Code.
+- Python 3.9 o superior en el PATH (`python`, `python3` o `py`).
+- Paquetes de Python: `psutil` (obligatorio) y `Pillow` (para iconos y widget). El panel de configuración los instala con un botón.
+- Opcionales, según lo que uses: [Codex CLI](https://github.com/openai/codex), Antigravity CLI (`agy`), `google-colab-cli`, una clave de OpenRouter, un VPS accesible por `ssh`, y `git` para delegar.
+
+## Instalación
+
+En una sesión de Claude Code en la terminal:
+
+```
+/plugin install monitor --marketplace jorgebf92/claude-monitor
+```
+
+Responde `y` para añadir el marketplace y elige el alcance (usuario, recomendado). Desde una terminal normal:
+
+```
+claude plugin install monitor --marketplace jorgebf92/claude-monitor
+```
+
+En la app de escritorio: botón **+** junto al cuadro de mensaje → **Plugins** → **Add marketplace** con `jorgebf92/claude-monitor` → **Add plugin**.
+
+Al instalar te pide, opcionalmente, tu clave de OpenRouter: se guarda cifrada y solo la usa el recolector local.
+
+## Primeros pasos
+
+**La forma fácil:** después de instalar, escribe a Claude:
+
+> Configura el plugin Monitor siguiendo su CONFIGURAR.md
+
+Claude revisará tu equipo, te dirá qué falta y te guiará paso a paso ([CONFIGURAR.md](CONFIGURAR.md)). Hay también una guía en PDF: [Guia-Monitor.pdf](Guia-Monitor.pdf).
+
+**A mano:**
+
+1. Escribe `/monitor` para abrir el panel.
+2. Pulsa **Configurar** (o `/monitor setup`) y arregla lo que salga en ❌.
+3. Elige si quieres el reparto entre IAs **en todas tus sesiones**, **solo en este proyecto** o no. También con `/monitor reglas todas | proyecto | sesion | off`.
+
+## Cómo se usa el reparto
+
+Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el orden en que delegar, y usa estas herramientas:
+
+| Herramienta | Para qué |
+|---|---|
+| `delegar` | Manda un encargo a Codex, Gemini o Claude de Antigravity, con los archivos que puede tocar |
+| `trabajos` | Lista los trabajos o muestra uno: qué cambió y si tocó algo fuera de su reserva |
+| `trabajo_diff` | El diff de un trabajo, para revisarlo |
+| `aplicar_trabajo` | Lleva los cambios a tu proyecto, uno por uno |
+| `descartar_trabajo` | Detiene un trabajo y borra su copia |
+
+Al reservar, incluye también los archivos auxiliares que la tarea necesite (`__init__.py`, configuración): el agente respeta la reserva y no crea nada fuera de ella.
+
+## Dónde guarda cosas
+
+Todo en `~/monitor-widget/` (o la carpeta de la variable `MONITOR_DATOS`): `config.json` con tus ajustes, `estado.json` y `cuotas.json` con las lecturas, y `trabajos/` con las copias de los trabajos delegados. Las otras herramientas o sesiones pueden leer `cuotas.json` (`queda_pct` = lo que queda).
+
+## Sistemas
+
+| | Panel | Widget flotante |
+|---|---|---|
+| Windows | probado | probado |
+| Linux | sin probar (el código lo contempla) | necesita `python3-tk`; sin probar |
+| macOS | sin probar | sin probar |
+
+En macOS, Claude guarda su sesión en el Llavero, así que la cuota de Claude puede no leerse.
+
+## Límites conocidos
+
+- Las cuotas se leen de servicios que pueden cambiar sin aviso (el uso de Claude, `agy usage`, el catálogo de Codex). Si algo deja de leerse, el panel lo marca.
+- Gemini y Antigravity muestran solo la cuenta con sesión iniciada.
+- Los precios de Gemini usados para comparar consumo vienen de guías públicas, no de la página oficial de Google; Codex no publica precios y su consumo se estima por la descripción de cada modelo.
+
+## Licencia
+
+Apache 2.0: ver [LICENSE](LICENSE) y [NOTICE](NOTICE). Los logos de cada servicio pertenecen a sus dueños y se usan solo para identificar el servicio.

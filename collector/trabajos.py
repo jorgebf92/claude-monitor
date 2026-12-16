@@ -1,0 +1,370 @@
+"""Trabajos delegados a otras IAs sin que se pisen.
+
+Cada trabajo corre en su propia copia del proyecto (un worktree de git con rama propia, o una copia de la
+carpeta si el proyecto no usa git) y reserva los archivos que va a tocar: dos trabajos nunca reservan el
+mismo archivo a la vez. Al terminar, el orquestador revisa el diff y lo aplica (o lo descarta).
+
+Estado en <datos>/trabajos/<id>/trabajo.json; la salida del agente en salida.log.
+"""
+import hashlib, json, os, re, shutil, subprocess, sys, time
+
+WIN = sys.platform == "win32"
+NO_WIN = 0x08000000 if WIN else 0  # CREATE_NO_WINDOW
+DESACOPLADO = (0x00000008 | 0x00000200) if WIN else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+IGNORAR_COPIA = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
+                                       ".next", "*.pyc")
+MAX_COPIA = 300 * 1024 * 1024  # proyecto sin git más grande que esto: no se copia
+ACTIVOS = ("corriendo", "terminado")  # estados que mantienen la reserva
+IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)"}
+
+
+class Error(Exception):
+    pass
+
+
+def _dir(datos):
+    d = os.path.join(datos, "trabajos")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _git(args, cwd, check=True, entrada=None):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", creationflags=NO_WIN, input=entrada)
+    if check and r.returncode != 0:
+        raise Error(f"git {args[0]}: {(r.stderr or r.stdout).strip()[:300]}")
+    return r.stdout.strip()
+
+
+def _leer(datos, tid):
+    try:
+        return json.load(open(os.path.join(_dir(datos), tid, "trabajo.json"), encoding="utf-8"))
+    except Exception:
+        raise Error(f"no existe el trabajo «{tid}»")
+
+
+def _guardar(datos, t):
+    ruta = os.path.join(_dir(datos), t["id"], "trabajo.json")
+    tmp = ruta + ".tmp"
+    json.dump(t, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    os.replace(tmp, ruta)
+
+
+def _vivo(pid):
+    if not pid:
+        return False
+    try:
+        import psutil
+        return psutil.pid_exists(pid) and psutil.Process(pid).status() != "zombie"
+    except Exception:
+        return False
+
+
+def _norm(ruta):
+    return ruta.replace("\\", "/").strip().strip("/").lower()
+
+
+def _cubre(reserva, archivo):
+    """Una reserva de carpeta (termina en /) cubre todo lo que hay dentro."""
+    r, a = _norm(reserva), _norm(archivo)
+    return a == r or a.startswith(r + "/")
+
+
+def _choque(a, b):
+    return any(_cubre(x, y) or _cubre(y, x) for x in a for y in b)
+
+
+def todos(datos):
+    """Todos los trabajos, del más nuevo al más viejo. Marca fallido al que murió sin avisar."""
+    out = []
+    for tid in os.listdir(_dir(datos)):
+        try:
+            t = _leer(datos, tid)
+        except Error:
+            continue
+        if t["estado"] == "corriendo" and not _vivo(t.get("pid_guardian")) and not _vivo(t.get("pid")):
+            t.update(estado="fallido", fin=time.time(), nota="el proceso terminó sin avisar")
+            _guardar(datos, t)
+        out.append(t)
+    return sorted(out, key=lambda t: t["inicio"], reverse=True)
+
+
+def _raiz_git(carpeta):
+    try:
+        return _git(["rev-parse", "--show-toplevel"], carpeta)
+    except Exception:
+        return ""
+
+
+def _tam(carpeta):
+    total = 0
+    for base, dirs, files in os.walk(carpeta):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "__pycache__", ".venv", "venv", "dist",
+                                                  "build", ".next")]
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(base, f))
+            except OSError:
+                pass
+        if total > MAX_COPIA:
+            break
+    return total
+
+
+def _comando(ia, modelo, encargo, carpeta, ultimo):
+    if ia == "codex":
+        exe = shutil.which("codex")
+        if not exe:
+            raise Error("Codex no está instalado")
+        # El encargo va por stdin: así no pasa por la línea de comandos de cmd (codex es un .cmd en Windows).
+        cmd = [exe, "exec", "--skip-git-repo-check", "-s", "workspace-write", "-C", carpeta, "-o", ultimo]
+        return (cmd + (["-m", modelo] if modelo else []) + ["-"]), encargo
+    exe = shutil.which("agy")
+    if not exe:
+        raise Error("Antigravity (agy) no está instalado")
+    return [exe, "-p", encargo, "--model", modelo, "--dangerously-skip-permissions", "--print-timeout", "45m"], None
+
+
+def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto):
+    """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano."""
+    if ia not in IAS:
+        raise Error("ia: codex, gemini o agy_claude")
+    modelo = (modelo or reparto.get(ia) or "").strip()
+    if ia != "codex" and not modelo:
+        raise Error("falta el modelo")
+    if modelo and not re.fullmatch(r"[\w.\-]+", modelo):
+        raise Error("nombre de modelo no válido")
+    proyecto = os.path.normpath(os.path.abspath(os.path.expanduser(proyecto)))
+    if not os.path.isdir(proyecto):
+        raise Error(f"no existe la carpeta del proyecto: {proyecto}")
+    archivos = [a.strip().replace("\\", "/") for a in archivos if a.strip()]
+    if not archivos:
+        raise Error("di qué archivos o carpetas (terminadas en /) tocará el trabajo")
+    if any(os.path.isabs(a) or ".." in a.split("/") for a in archivos):
+        raise Error("los archivos van relativos a la carpeta del proyecto, sin ..")
+    if not encargo.strip():
+        raise Error("el encargo está vacío")
+
+    for t in todos(datos):  # reservas: nadie más puede tener esos archivos
+        if t["estado"] in ACTIVOS and t["proyecto"] == proyecto and _choque(t["archivos"], archivos):
+            raise Error(f"choca con el trabajo {t['id']} ({IAS[t['ia']]}, {t['estado']}), que reservó "
+                        f"{', '.join(t['archivos'])}. Espera a que termine o aplícalo/descártalo primero.")
+
+    base_id = time.strftime("%m%d-%H%M%S") + "-" + ia.replace("_", "")
+    for n in range(100):  # dos trabajos en el mismo segundo: sufijo
+        tid = base_id if n == 0 else f"{base_id}-{n}"
+        jdir = os.path.join(_dir(datos), tid)
+        try:
+            os.makedirs(jdir)
+            break
+        except FileExistsError:
+            continue
+    raiz = _raiz_git(proyecto)
+    t = {"id": tid, "ia": ia, "modelo": modelo, "encargo": encargo, "archivos": archivos, "proyecto": proyecto,
+         "inicio": time.time(), "fin": None, "estado": "preparando", "nota": "", "pid": None}
+    try:
+        if raiz:
+            # Worktree con rama propia. Base: lo que hay ahora en el proyecto (con cambios sin commit de archivos
+            # que git ya sigue), no solo el último commit.
+            base = _git(["stash", "create"], raiz) or _git(["rev-parse", "HEAD"], raiz)
+            rama = f"ia/{tid}"
+            wt = os.path.join(jdir, "copia")
+            _git(["worktree", "add", "-q", "-b", rama, wt, base], raiz)
+            sub = os.path.relpath(proyecto, raiz)
+            carpeta = wt if sub == "." else os.path.join(wt, sub)
+            t.update(modo="worktree", raiz=raiz, rama=rama, base=base, copia=wt, carpeta=carpeta)
+        else:
+            if _tam(proyecto) > MAX_COPIA:
+                raise Error("el proyecto no usa git y pesa más de 300 MB: no lo copio")
+            wt = os.path.join(jdir, "copia")
+            shutil.copytree(proyecto, wt, ignore=IGNORAR_COPIA)
+            # git solo dentro de la copia, para poder ver y aplicar el diff después
+            _git(["init", "-q"], wt)
+            _git(["add", "-A"], wt)
+            _git(["-c", "user.name=monitor", "-c", "user.email=monitor@local", "commit", "-q", "-m", "base",
+                  "--allow-empty"], wt)
+            t.update(modo="copia", base=_git(["rev-parse", "HEAD"], wt), copia=wt, carpeta=wt)
+    except Exception as e:
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise Error(f"no se pudo preparar la copia: {e}")
+
+    lista = "\n".join(f"- {a}" for a in archivos)
+    texto = (f"{encargo.strip()}\n\n---\nReglas de este trabajo:\n"
+             f"- Trabajas en una copia aislada del proyecto: {t['carpeta']}\n"
+             f"- Solo puedes crear o modificar estos archivos o carpetas (relativos a esa copia):\n{lista}\n"
+             "- No toques nada más, no hagas commit, no cambies de rama.\n"
+             "- Al terminar, resume en pocas líneas qué cambiaste y cómo comprobarlo.\n")
+    open(os.path.join(jdir, "ENCARGO.md"), "w", encoding="utf-8").write(texto)
+    t["estado"] = "corriendo"
+    _guardar(datos, t)
+    # Un guardián (este mismo script) lanza al agente, espera a que termine y anota el resultado.
+    py = sys.executable.replace("pythonw.exe", "python.exe")
+    widget = os.path.join(os.path.dirname(os.path.abspath(__file__)), "widget.pyw")
+    g = subprocess.Popen([py, widget, "--ctl", "_guardian", tid], cwd=jdir, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=(DESACOPLADO | NO_WIN) if WIN else 0, start_new_session=not WIN,
+                         env={**os.environ, "MONITOR_DATOS": datos})
+    t["pid_guardian"] = g.pid
+    _guardar(datos, t)
+    return t
+
+
+def guardian(datos, tid):
+    """Corre al agente del trabajo y anota cómo terminó. Lo lanza delegar(); no se llama a mano."""
+    t = _leer(datos, tid)
+    jdir = os.path.join(_dir(datos), tid)
+    texto = open(os.path.join(jdir, "ENCARGO.md"), encoding="utf-8").read()
+    ultimo = os.path.join(jdir, "respuesta.txt")
+    try:
+        cmd, entrada = _comando(t["ia"], t["modelo"], texto, t["carpeta"], ultimo)
+        with open(os.path.join(jdir, "salida.log"), "w", encoding="utf-8", errors="replace") as log:
+            p = subprocess.Popen(cmd, cwd=t["carpeta"], stdin=subprocess.PIPE if entrada else subprocess.DEVNULL,
+                                 stdout=log, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                 errors="replace", creationflags=NO_WIN)
+            t["pid"] = p.pid
+            _guardar(datos, t)
+            if entrada:
+                p.stdin.write(entrada)
+                p.stdin.close()
+            codigo = p.wait()
+        t = _leer(datos, tid)  # pudo descartarse mientras corría
+        if t["estado"] != "corriendo":
+            return
+        t.update(fin=time.time(), codigo=codigo, estado="terminado" if codigo == 0 else "fallido",
+                 nota="" if codigo == 0 else f"el agente salió con código {codigo}")
+    except Exception as e:
+        t.update(fin=time.time(), estado="fallido", nota=str(e)[:300])
+    _guardar(datos, t)
+
+
+def _cambios(t):
+    """[(estado, ruta relativa al proyecto)] de lo que cambió en la copia respecto de la base."""
+    wt = t["copia"]
+    _git(["add", "-A", "-N"], wt, check=False)  # que los archivos nuevos aparezcan en el diff
+    out = _git(["diff", "--name-status", "--no-renames", t["base"]], wt, check=False)
+    sub = os.path.relpath(t["carpeta"], wt).replace("\\", "/")
+    res = []
+    for linea in out.splitlines():
+        est, _, ruta = linea.partition("\t")
+        if sub != "." and not ruta.startswith(sub + "/"):
+            res.append((est, "../" + ruta))  # fuera de la carpeta del proyecto
+            continue
+        res.append((est, ruta[len(sub) + 1:] if sub != "." else ruta))
+    return res
+
+
+def resumen(t):
+    """Lo que el panel y Claude necesitan saber de un trabajo."""
+    r = {k: t.get(k) for k in ("id", "ia", "modelo", "estado", "nota", "archivos", "proyecto", "inicio", "fin",
+                               "modo", "rama")}
+    r["nombre_ia"] = IAS.get(t["ia"], t["ia"])
+    r["minutos"] = round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)
+    if t["estado"] in ACTIVOS and os.path.isdir(t.get("copia") or ""):
+        cambios = _cambios(t)
+        r["cambios"] = [f"{e} {p}" for e, p in cambios]
+        r["fuera_de_reserva"] = [p for _, p in cambios if not any(_cubre(a, p) for a in t["archivos"])]
+    return r
+
+
+def estado(datos, tid=None):
+    if tid:
+        t = next((x for x in todos(datos) if x["id"] == tid), None)
+        if not t:
+            raise Error(f"no existe el trabajo «{tid}»")
+        r = resumen(t)
+        jdir = os.path.join(_dir(datos), tid)
+        for nombre, clave in (("respuesta.txt", "respuesta"), ("salida.log", "salida")):
+            try:
+                txt = open(os.path.join(jdir, nombre), encoding="utf-8", errors="replace").read()
+                r[clave] = txt[-4000:]
+            except OSError:
+                pass
+        return r
+    return [resumen(t) for t in todos(datos)[:30]]
+
+
+def diff(datos, tid):
+    t = _leer(datos, tid)
+    if t["estado"] not in ACTIVOS:
+        raise Error(f"el trabajo está {t['estado']}: ya no hay copia")
+    _git(["add", "-A", "-N"], t["copia"], check=False)
+    d = _git(["diff", t["base"], "--", "."], t["carpeta"], check=False)
+    return d if len(d) < 60000 else d[:60000] + "\n… (diff recortado: más de 60 000 caracteres)"
+
+
+def _huella(contenido):
+    """sha1 sin distinguir fin de línea: la copia puede salir con LF y el proyecto tener CRLF (autocrlf)."""
+    return hashlib.sha1(contenido.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _hash(ruta):
+    try:
+        return _huella(open(ruta, "rb").read())
+    except OSError:
+        return None
+
+
+def aplicar(datos, tid, forzar=False):
+    """Lleva los cambios de la copia al proyecto. No pisa cambios hechos en el proyecto mientras tanto."""
+    t = _leer(datos, tid)
+    if t["estado"] == "corriendo":
+        raise Error("el trabajo sigue corriendo")
+    if t["estado"] != "terminado" and not forzar:
+        raise Error(f"el trabajo está {t['estado']}; para aplicarlo igual usa forzar")
+    if not os.path.isdir(t.get("copia") or ""):
+        raise Error("ya no hay copia de este trabajo")
+    cambios = _cambios(t)
+    if not cambios:
+        raise Error("el trabajo no cambió nada")
+    fuera = [p for _, p in cambios if not any(_cubre(a, p) for a in t["archivos"])]
+    if fuera and not forzar:
+        raise Error("tocó archivos fuera de su reserva: " + ", ".join(fuera[:10]) + ". Revísalos y usa forzar.")
+    if any(p.startswith("../") for _, p in cambios):
+        raise Error("cambió archivos fuera de la carpeta del proyecto: no se aplica")
+    # Conflicto: el archivo del proyecto ya no es igual al que vio el agente al empezar.
+    choques = []
+    for est, p in cambios:
+        destino = os.path.join(t["proyecto"], p)
+        rel_base = os.path.relpath(os.path.join(t["carpeta"], p), t["copia"]).replace("\\", "/")
+        r = subprocess.run(["git", "show", f"{t['base']}:{rel_base}"], cwd=t["copia"], capture_output=True,
+                           creationflags=NO_WIN)
+        antes = _huella(r.stdout) if r.returncode == 0 else None
+        if _hash(destino) != antes:
+            choques.append(p)
+    if choques:
+        raise Error("estos archivos cambiaron en el proyecto mientras el agente trabajaba: " + ", ".join(choques[:10])
+                    + ". Mira el diff y aplica a mano lo que sirva, o descarta el trabajo.")
+    for est, p in cambios:
+        origen, destino = os.path.join(t["carpeta"], p), os.path.join(t["proyecto"], p)
+        if est.startswith("D"):
+            if os.path.exists(destino):
+                os.remove(destino)
+        else:
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copy2(origen, destino)
+    _cerrar(datos, t, "aplicado")
+    return [f"{e} {p}" for e, p in cambios]
+
+
+def _cerrar(datos, t, nuevo):
+    if t.get("modo") == "worktree":
+        _git(["worktree", "remove", "--force", t["copia"]], t["raiz"], check=False)
+        _git(["branch", "-D", t["rama"]], t["raiz"], check=False)
+    shutil.rmtree(os.path.join(_dir(datos), t["id"], "copia"), ignore_errors=True)
+    t.update(estado=nuevo, fin=t.get("fin") or time.time())
+    _guardar(datos, t)
+
+
+def descartar(datos, tid):
+    t = _leer(datos, tid)
+    for pid in (t.get("pid"), t.get("pid_guardian")):
+        if _vivo(pid):
+            try:
+                import psutil
+                for h in psutil.Process(pid).children(recursive=True) + [psutil.Process(pid)]:
+                    h.kill()
+            except Exception:
+                pass
+    t["estado"] = "descartando"  # el guardián ya no lo marca como terminado
+    _guardar(datos, t)
+    _cerrar(datos, t, "descartado")

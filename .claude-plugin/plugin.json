@@ -1,0 +1,21 @@
+{
+  "name": "monitor",
+  "version": "0.3.0",
+  "description": "Panel Monitor (PC, cuotas de IA y VPS) junto al chat, /monitor para abrirlo, /monitor setup para configurarlo y /widget para el widget flotante",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "openrouter_key": {
+      "type": "string",
+      "title": "Clave de OpenRouter",
+      "description": "Opcional. Para ver tu saldo de OpenRouter. Se guarda cifrada y solo la usa el recolector local.",
+      "sensitive": true
+    }
+  },
+  "license": "Apache-2.0",
+  "author": {
+    "name": "jorgebf92",
+    "url": "https://github.com/jorgebf92"
+  },
+  "homepage": "https://github.com/jorgebf92/claude-monitor",
+  "repository": "https://github.com/jorgebf92/claude-monitor"
+}
