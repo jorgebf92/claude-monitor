@@ -41,6 +41,10 @@ export type TrabajoBreve = {
   nota: string
   proyecto: string
   minutos: number
+  /** Cupo que gastó al terminar, en puntos de cada ventana (5h, semana). */
+  gasto_pct?: { '5h'?: number; semana?: number } | null
+  /** Lo que se estimó al delegarlo. */
+  estimado_pct?: { '5h'?: { probable: number; alto: number }; semana?: { probable: number; alto: number } } | null
 }
 
 /** Un punto del diagnóstico (`widget.pyw --ctl diagnostico`). ok null: opcional, sin configurar. */

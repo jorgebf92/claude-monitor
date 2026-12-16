@@ -179,7 +179,8 @@ def trabajos_recientes():
                             "cuenta": t.get("cuenta") or "",
                             "estado": t["estado"], "archivos": t["archivos"], "nota": t.get("nota", ""),
                             "proyecto": os.path.basename(t["proyecto"]),
-                            "minutos": round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)})
+                            "minutos": round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1),
+                            "gasto_pct": (t.get("consumo") or {}).get("pct"), "estimado_pct": t.get("estimado_pct")})
         return out[:8]
     except Exception:
         return []
@@ -1495,6 +1496,52 @@ def cuenta_delegar(ia, nombre):
                          + "".join(", " + n for n in extra))
 
 
+def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
+    """Antes de delegar: cuánto cupo gastará el trabajo en esa cuenta, si alcanza y, si no, qué parte cabe
+    ahora y dónde cabría el resto."""
+    import trabajos, cupo
+    if ia not in trabajos.IAS:
+        raise trabajos.Error("ia: codex, gemini o agy_claude")
+    proyecto = os.path.normpath(os.path.abspath(os.path.expanduser(proyecto or "")))
+    if not os.path.isdir(proyecto):
+        raise trabajos.Error(f"no existe la carpeta del proyecto: {proyecto}")
+    archivos = [a.strip().replace("\\", "/") for a in archivos if a.strip()]
+    if not archivos:
+        raise trabajos.Error("di qué archivos o carpetas tocará el trabajo")
+    try:
+        cuotas = json.load(open(CUOTAS_FILE, encoding="utf-8")).get("cuotas", {})
+    except Exception:
+        cuotas = {}
+    m, rep_, hist = modelos(), reparto(), trabajos.todos(DATOS)
+    cache = os.path.join(DATOS, "cupo.json")
+
+    def una(ia_, modelo_, nombre, carpeta, archivos_):
+        modelo_ = (modelo_ or rep_.get(ia_) or "").strip()
+        lista = m.get("codex" if ia_ == "codex" else "agy") or []
+        nivel = next((x["consumo"] for x in lista if x["id"] == modelo_), "medio")
+        e = cupo.estimar(cuotas, ia_, modelo_, nivel, "@" + nombre if nombre else "",
+                         carpeta or cuentas("codex")[0][1], cache, hist, proyecto, archivos_, encargo)
+        return {"ia": ia_, "cuenta": nombre or ("principal" if ia_ == "codex" else "Antigravity"),
+                "modelo": modelo_ or "el de Codex", **e}
+
+    nombre, carpeta = cuenta_delegar(ia, cuenta_nom)
+    est = una(ia, modelo, nombre, carpeta, archivos)
+    if est.get("despues"):  # dónde cabría lo que no cabe aquí, con el modelo de /monitor setup
+        otras = []
+        if shutil.which("codex"):
+            otras += [("codex", n, c) for _, c, n in cuentas("codex")]
+        if shutil.which("agy"):
+            otras += [("gemini", "", ""), ("agy_claude", "", "")]
+        est["el_resto_cabe_en"] = []
+        for ia2, n2, c2 in otras:
+            if (ia2, n2) == (ia, nombre):
+                continue
+            e2 = una(ia2, "", n2, c2, est["despues"])
+            if e2.get("alcanza") == "sí":
+                est["el_resto_cabe_en"].append({k: e2[k] for k in ("ia", "cuenta", "modelo", "estimado_pct")})
+    return est
+
+
 def opciones_delegar():
     """Para preguntar antes de delegar: por IA instalada, sus cuentas con el cupo que queda y sus modelos."""
     try:
@@ -1665,6 +1712,15 @@ def ctl(accion, mantener_datos=False, args=()):
     elif accion in ("reparto-proyecto-add", "reparto-proyecto-del"):
         err = reparto_proyecto(accion[-3:], (args + [""])[0])
         return {**info, "ok": not err, "error": err or None}
+    elif accion == "estimar-cupo":  # ia modelo proyecto "a|b|carpeta/" encargo [cuenta]
+        import trabajos
+        ia, modelo, proyecto, archivos, encargo, cuenta_nom = (args + [""] * 6)[:6]
+        cargar_cfg()
+        try:
+            return {**info, "ok": True, "estimacion": estimar_trabajo(ia, modelo, proyecto, archivos.split("|"),
+                                                                        encargo, cuenta_nom)}
+        except trabajos.Error as e:
+            return {**info, "ok": False, "error": str(e)}
     elif accion == "opciones-delegar":
         cargar_cfg()
         return {**info, "ok": True, "opciones": opciones_delegar()}
@@ -1677,10 +1733,19 @@ def ctl(accion, mantener_datos=False, args=()):
             if accion == "trabajo-delegar":  # ia modelo proyecto "a|b|carpeta/" encargo [cuenta]
                 ia, modelo, proyecto, archivos, encargo, cuenta_nom = (args + [""] * 6)[:6]
                 cargar_cfg()
+                try:  # la estimación avisa, no frena: la persona ya eligió cuenta y modelo
+                    est = estimar_trabajo(ia, modelo, proyecto, archivos.split("|"), encargo, cuenta_nom)
+                except Exception:
+                    est = None
                 cuenta_nom, cuenta_dir = cuenta_delegar(ia, cuenta_nom)
+                extra = {"estimado_pct": est["estimado_pct"], "alcanza": est.get("alcanza")} if est else None
                 t = trabajos.delegar(DATOS, ia, modelo, encargo, archivos.split("|"), proyecto, reparto(),
-                                     cuenta_nom, cuenta_dir)
-                return {**info, "ok": True, "trabajo": trabajos.resumen(t)}
+                                     cuenta_nom, cuenta_dir, extra)
+                r = {**info, "ok": True, "trabajo": trabajos.resumen(t)}
+                if est and est.get("alcanza") in ("no", "justo"):
+                    r["aviso_cupo"] = (f"Puede que no alcance el cupo: se estima {est['estimado_pct']}, queda "
+                                       f"{est['queda_pct']}. Si responde «usage limit», delega lo que falte a otra cuenta.")
+                return r
             if accion == "trabajos":
                 return {**info, "ok": True, "trabajos": trabajos.estado(DATOS)}
             if accion == "trabajo":

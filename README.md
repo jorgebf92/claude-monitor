@@ -67,6 +67,7 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 | Herramienta | Para qué |
 |---|---|
 | `opciones_delegar` | Lista tus cuentas con el cupo que les queda y los modelos con su consumo. Claude la usa para preguntarte con qué cuenta y modelo lanzar cada agente |
+| `estimar_cupo` | Antes de delegar, calcula cuánto cupo gastará el trabajo en esa cuenta y si alcanza. Si no alcanza, dice qué archivos caben ahora y en qué otra cuenta cabe el resto, para dividir el trabajo. Aprende de lo que gastó cada trabajo anterior. Se calibra con el plan de cada cuenta: Codex con el historial de sus sesiones y Antigravity con tus trabajos. Mientras no hay datos, lo avisa y Claude manda primero un trabajo pequeño para medir |
 | `delegar` | Manda un encargo a Codex, Gemini o Claude de Antigravity, con la cuenta y el modelo elegidos y los archivos que puede tocar |
 | `trabajos` | Lista los trabajos o muestra uno: qué cambió y si tocó algo fuera de su reserva |
 | `trabajo_diff` | El diff de un trabajo, para revisarlo |

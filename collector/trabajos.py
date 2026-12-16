@@ -8,6 +8,8 @@ Estado en <datos>/trabajos/<id>/trabajo.json; la salida del agente en salida.log
 """
 import hashlib, json, os, re, shutil, subprocess, sys, time
 
+import cupo
+
 WIN = sys.platform == "win32"
 NO_WIN = 0x08000000 if WIN else 0  # CREATE_NO_WINDOW
 DESACOPLADO = (0x00000008 | 0x00000200) if WIN else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
@@ -15,6 +17,7 @@ IGNORAR_COPIA = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".
                                        ".next", "*.pyc")
 MAX_COPIA = 300 * 1024 * 1024  # proyecto sin git más grande que esto: no se copia
 ACTIVOS = ("corriendo", "terminado")  # estados que mantienen la reserva
+MEDIDAS = ("mequiv", "cupo_antes", "cupo_despues", "consumo", "consumo_error")  # lo que anota _medir
 IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)"}
 
 
@@ -122,12 +125,15 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
     exe = shutil.which("agy")
     if not exe:
         raise Error("Antigravity (agy) no está instalado")
-    return [exe, "-p", encargo, "--model", modelo, "--dangerously-skip-permissions", "--print-timeout", "45m"], None
+    # Salida json: trae los tokens que gastó (para medir el cupo) y la respuesta final
+    return [exe, "-p", encargo, "--model", modelo, "--dangerously-skip-permissions", "--print-timeout", "45m",
+            "--output-format", "json"], None
 
 
-def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", cuenta_dir=""):
+def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", cuenta_dir="", extra=None):
     """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano.
-    cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME); vacío = la principal."""
+    cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME); vacío = la principal.
+    extra: datos que se guardan con el trabajo (la estimación de cupo)."""
     if ia not in IAS:
         raise Error("ia: codex, gemini o agy_claude")
     modelo = (modelo or reparto.get(ia) or "").strip()
@@ -162,7 +168,8 @@ def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", 
             continue
     raiz = _raiz_git(proyecto)
     t = {"id": tid, "ia": ia, "modelo": modelo, "cuenta": cuenta, "cuenta_dir": cuenta_dir, "encargo": encargo, "archivos": archivos, "proyecto": proyecto,
-         "inicio": time.time(), "fin": None, "estado": "preparando", "nota": "", "pid": None}
+         "inicio": time.time(), "fin": None, "estado": "preparando", "nota": "", "pid": None,
+         "unidades": cupo.unidades(proyecto, archivos, encargo)[0], **(extra or {})}
     try:
         if raiz:
             # Worktree con rama propia. Base: lo que hay ahora en el proyecto (con cambios sin commit de archivos
@@ -221,6 +228,8 @@ def guardian(datos, tid):
         env = dict(os.environ)
         if t.get("cuenta_dir"):  # cuenta extra de Codex
             env["CODEX_HOME"] = t["cuenta_dir"]
+        if t["ia"] in cupo.AGY_GRUPO:  # para medir cuánto bajó el cupo
+            t["cupo_antes"] = cupo.agy_usage()
         with open(os.path.join(jdir, "salida.log"), "w", encoding="utf-8", errors="replace") as log:
             p = subprocess.Popen(cmd, cwd=t["carpeta"], stdin=subprocess.PIPE if entrada else subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
@@ -239,6 +248,35 @@ def guardian(datos, tid):
     except Exception as e:
         t.update(fin=time.time(), estado="fallido", nota=str(e)[:300])
     _guardar(datos, t)
+    try:
+        _medir(datos, t, jdir, ultimo)
+    except Exception as e:  # medir nunca tumba el trabajo
+        t["consumo_error"] = str(e)[:200]
+    # Mientras se medía pudo aplicarse o descartarse: solo se añade lo medido, sin tocar su estado
+    actual = _leer(datos, tid)
+    actual.update({k: t[k] for k in MEDIDAS if k in t})
+    _guardar(datos, actual)
+
+
+def _carpeta_codex(t):
+    return t.get("cuenta_dir") or os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+
+
+def _medir(datos, t, jdir, ultimo):
+    """Anota lo que gastó: tokens exactos y % de cada ventana de la cuenta."""
+    if t["ia"] == "codex":
+        t["mequiv"] = cupo.tokens_codex(_carpeta_codex(t), t["carpeta"], t["inicio"])
+    else:
+        t["cupo_despues"] = cupo.agy_usage()
+        log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
+        r = cupo.salida_agy(log)
+        if r:
+            t["mequiv"] = r[0]
+            if r[1]:
+                open(ultimo, "w", encoding="utf-8").write(r[1])
+    otros = todos(datos)
+    cal = cupo.calibracion(t["ia"], _carpeta_codex(t), os.path.join(datos, "cupo.json"), otros)
+    t["consumo"] = cupo.medir(t, otros, cal)
 
 
 def _cambios(t):
@@ -263,6 +301,10 @@ def resumen(t):
                                "modo", "rama")}
     r["nombre_ia"] = IAS.get(t["ia"], t["ia"])
     r["minutos"] = round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1)
+    if (t.get("consumo") or {}).get("pct"):
+        r["gasto_pct"] = t["consumo"]["pct"]  # lo que gastó de verdad (5h, semana)
+    if t.get("estimado_pct"):
+        r["estimado_pct"] = t["estimado_pct"]  # lo que se estimó al delegar
     if t["estado"] in ACTIVOS and os.path.isdir(t.get("copia") or ""):
         cambios = _cambios(t)
         r["cambios"] = [f"{e} {p}" for e, p in cambios]

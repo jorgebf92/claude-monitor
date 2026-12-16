@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Color, EngineInterface, Register } from 'claude-code'
 
-import type { Catalogo, Chequeo, Diagnostico, Estado, Fila, Modelo, Reparto } from '../types'
+import type { Catalogo, Chequeo, Diagnostico, Estado, Fila, Modelo, Reparto, TrabajoBreve } from '../types'
 
 // El recolector (collector/widget.pyw, Python) consulta PC, cuotas y VPS y escribe estado.json cada 5 s
 // en la carpeta de datos del usuario. Este mod solo lo lee y lo controla con `widget.pyw --ctl`: no gasta tokens.
@@ -177,6 +177,16 @@ function queda(clave: string) {
   return typeof f?.pct === 'number' ? f.pct : null
 }
 
+/** « · gastó 1,2 % sem (est. 0,8)»: lo que gastó un trabajo de su cupo semanal, frente a lo estimado. */
+function cupoTrabajo(t: TrabajoBreve) {
+  const f = (n: number) => n.toLocaleString('es', { maximumFractionDigits: 1 })
+  const gasto = t.gasto_pct?.semana
+  const est = t.estimado_pct?.semana?.probable
+  if (typeof gasto === 'number') return ` · gastó ${f(gasto)} % sem${typeof est === 'number' ? ` (est. ${f(est)})` : ''}`
+  if (typeof est === 'number') return ` · est. ${f(est)} % sem`
+  return ''
+}
+
 /** Compara carpetas sin distinguir mayúsculas ni el tipo de barra (Windows). */
 function mismaCarpeta(a: string, b: string) {
   const n = (x: string) => x.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -234,6 +244,7 @@ function reglas(aqui: boolean) {
       ? ['Ahora no hay otras IAs disponibles (sin instalar o sin sesión iniciada): haz tú el trabajo, con respuestas breves, y para leer mucho usa un subagente barato (Haiku).']
       : []),
     'Antes de lanzar agentes, pregunta a la persona con qué cuenta y qué modelo corre cada uno (salvo que ya lo haya dicho en esta conversación): llama a opciones_delegar y haz una sola pregunta con opciones (AskUserQuestion), una por agente, con el cupo que le queda a cada cuenta y el consumo de cada modelo; marca como recomendada la que tenga más cupo y el modelo elegido en /monitor setup. Después pasa a delegar la cuenta y el modelo elegidos.',
+    'Antes de delegar cada trabajo, llama a estimar_cupo con su cuenta, modelo y archivos, y pon en la pregunta cuánto gastará (probable y alto) frente a lo que queda. Si no alcanza o alcanza justo, divide el trabajo: delega ahora solo los archivos de «ahora» (ordénalos antes por prioridad) con un encargo que diga que el resto va aparte, y lo de «despues» mándalo a una cuenta de «el_resto_cabe_en» o déjalo para cuando reinicie la ventana que limita; díselo a la persona. Si la estimación trae sin_calibrar (el plan de esa cuenta aún no está medido), no confíes en sus %: delega primero un trabajo pequeño de 1-2 archivos para medir y vuelve a estimar antes del grande.',
     'Para que no se pisen: usa siempre la herramienta delegar (no lances codex/agy a mano en el proyecto). Cada trabajo corre en su propia copia y reserva sus archivos; manda en paralelo solo tareas cuyos archivos no se crucen y que no dependan una de otra.',
     'Al terminar un trabajo: trabajos (id) para ver qué cambió y si tocó algo fuera de su reserva, trabajo_diff para revisarlo y la skill monitor:revisar-alcance (cada línea debe trazar al encargo; más de un 20 % de cambios no pedidos = no se aplica), luego aplicar_trabajo de uno en uno corriendo los tests después de cada uno, o descartar_trabajo. Mientras un trabajo corre, no edites tú sus archivos reservados.',
     'Para una tarea grande (varios archivos, una épica, trabajo nocturno con /loop), sigue la skill monitor:orquestar.',
@@ -268,6 +279,25 @@ const HERRAMIENTAS = [
       },
       required: ['ia', 'encargo', 'archivos', 'proyecto'],
     },
+    isDeferred: false,
+  },
+  {
+    name: 'estimar_cupo',
+    description:
+      'Antes de delegar: cuánto cupo gastará un trabajo en esa cuenta (5 h y semana, probable y alto), lo que queda, si alcanza (sí / justo / no) y, si no, qué archivos caben ahora, cuáles quedan para después y en qué otras cuentas cabría el resto. Aprende de lo que gastaron los trabajos anteriores.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude'] },
+        encargo: { type: 'string', description: 'El encargo que vas a mandar (su tamaño cuenta).' },
+        archivos: { type: 'array', items: { type: 'string' }, description: 'Los archivos o carpetas que reservará, en orden de prioridad.' },
+        proyecto: { type: 'string', description: 'Ruta absoluta de la carpeta del proyecto.' },
+        modelo: { type: 'string', description: 'Vacío: el elegido en /monitor setup.' },
+        cuenta: { type: 'string', description: 'Solo Codex. Vacío: la principal.' },
+      },
+      required: ['ia', 'encargo', 'archivos', 'proyecto'],
+    },
+    isReadOnly: true,
     isDeferred: false,
   },
   {
@@ -319,6 +349,9 @@ async function atenderHerramienta($: EngineInterface, nombre: string, i: Record<
   if (nombre === 'delegar') {
     const archivos = Array.isArray(i.archivos) ? i.archivos.map(texto).filter(a => a !== '') : []
     r = await ctl($, 'trabajo-delegar', [texto(i.ia), texto(i.modelo), texto(i.proyecto), archivos.join('|'), texto(i.encargo), texto(i.cuenta)], 180_000)
+  } else if (nombre === 'estimar_cupo') {
+    const archivos = Array.isArray(i.archivos) ? i.archivos.map(texto).filter(a => a !== '') : []
+    r = await ctl($, 'estimar-cupo', [texto(i.ia), texto(i.modelo), texto(i.proyecto), archivos.join('|'), texto(i.encargo), texto(i.cuenta)], 120_000)
   } else if (nombre === 'opciones_delegar') {
     r = await ctl($, 'opciones-delegar', [], 120_000)
   } else if (nombre === 'trabajos') {
@@ -813,7 +846,7 @@ export const register: Register = (on, options) => {
                   </Text>
                   <Text weight="semibold">{t.ia}</Text>
                   <Text dimColor size="caption">
-                    {`${t.modelo ? `${t.modelo} · ` : ''}${t.cuenta ? `cuenta ${t.cuenta} · ` : ''}${t.estado} · ${t.minutos} min · ${t.proyecto}`}
+                    {`${t.modelo ? `${t.modelo} · ` : ''}${t.cuenta ? `cuenta ${t.cuenta} · ` : ''}${t.estado} · ${t.minutos} min · ${t.proyecto}${cupoTrabajo(t)}`}
                   </Text>
                 </Box>
                 <Box paddingLeft={2}>
