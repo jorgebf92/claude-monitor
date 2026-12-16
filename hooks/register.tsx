@@ -20,6 +20,10 @@ const aviso = atom({ plugin: 'monitor', key: 'aviso' } as const, '', { shape: 'a
 const catalogo = atom({ plugin: 'monitor', key: 'catalogo' } as const, null, { shape: 'catalogo-1' })
 // Reglas activadas en ESTA sesión (alcance 'sesion'): vive en el estado de la sesión, no pasa a las demás.
 const reglasAqui = atom({ plugin: 'monitor', key: 'reglasAqui' } as const, false, { shape: 'reglas-aqui-1' })
+// Las reglas que el modelo ya tiene en esta conversación. El prompt de sistema se graba al empezar la conversación y
+// no se reenvía, así que un cambio a mitad de sesión (activar, apagar, pasar a AHORRO) va como contexto del siguiente
+// mensaje. null: la conversación aún no grabó su prompt (o se compactó / limpió y lo grabará de nuevo).
+const reglasVistas = atom({ plugin: 'monitor', key: 'reglasVistas' } as const, null, { shape: 'reglas-vistas-1' })
 
 const COLOR: Record<Fila['nivel'], Color> = {
   ok: 'success',
@@ -511,7 +515,32 @@ export const register: Register = (on, options) => {
     const r = await next(e)
     modeloSesion = e.model
     const texto = reglas(await read($, reglasAqui))
+    if ((await read($, reglasVistas)) === null) await update($, reglasVistas, () => texto) // lo que se graba
     return texto ? { sections: [...r.sections, { id: 'monitor-reparto', text: texto, scope: 'session' }] } : r
+  })
+
+  // Un cambio de reglas a mitad de conversación no entra al prompt de sistema ya grabado: va adjunto al mensaje.
+  on('prompt.submit', async ($, e, next) => {
+    const vistas = await read($, reglasVistas)
+    if (vistas === null) return next(e) // la conversación aún no grabó su prompt: lo grabará con las reglas de ahora
+    const ahora = reglas(await read($, reglasAqui))
+    if (ahora === vistas) return next(e)
+    await update($, reglasVistas, () => ahora)
+    const aviso = ahora
+      ? `[Monitor] Las reglas de reparto cambiaron en esta sesión. Desde ahora valen estas y reemplazan cualquier sección «Reparto de trabajo entre IAs» de tu prompt de sistema:\n\n${ahora}`
+      : '[Monitor] El reparto entre IAs se apagó en esta sesión: ignora la sección «Reparto de trabajo entre IAs» de tu prompt de sistema y no delegues salvo que la persona lo pida.'
+    return next({ ...e, context: [...(e.context ?? []), aviso] })
+  })
+
+  // Tras compactar o limpiar, la conversación graba de nuevo su prompt de sistema con las reglas de ese momento.
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    await update($, reglasVistas, () => null)
+    return r
+  })
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear') await update($, reglasVistas, () => null)
+    return next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

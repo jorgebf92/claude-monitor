@@ -1759,8 +1759,8 @@ def ctl(accion, mantener_datos=False, args=()):
             if accion == "trabajo-diff":
                 return {**info, "ok": True, "diff": trabajos.diff(DATOS, args[0] if args else "")}
             if accion == "trabajo-aplicar":
-                hechos = trabajos.aplicar(DATOS, args[0] if args else "", "forzar" in args[1:])
-                return {**info, "ok": True, "aplicados": hechos}
+                hechos, cupo_ = trabajos.aplicar(DATOS, args[0] if args else "", "forzar" in args[1:])
+                return {**info, "ok": True, "aplicados": hechos, **cupo_}
             if accion == "trabajo-descartar":
                 trabajos.descartar(DATOS, args[0] if args else "")
                 return {**info, "ok": True}

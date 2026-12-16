@@ -445,7 +445,8 @@ def aplicar(datos, tid, forzar=False):
             os.makedirs(os.path.dirname(destino), exist_ok=True)
             shutil.copy2(origen, destino)
     _cerrar(datos, t, "aplicado")
-    return [f"{e} {p}" for e, p in cambios]
+    return [f"{e} {p}" for e, p in cambios], {"gasto_pct": (t.get("consumo") or {}).get("pct"),
+                                             "estimado_pct": t.get("estimado_pct")}
 
 
 def _cerrar(datos, t, nuevo):

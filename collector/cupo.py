@@ -27,7 +27,8 @@ PRIOR_CAL = {"codex": {"5h": 12.0, "semana": 2.0}, "gemini": {"5h": 16.0, "seman
              "agy_claude": {"5h": 16.0, "semana": 4.0}}
 RUIDO_AGY = 0.3  # `agy usage` varía unas décimas entre lecturas seguidas: menos que esto no enseña nada
 # Puntos de cupo medidos (sumando ventanas o trabajos) a partir de los cuales la calibración propia vale
-MIN_PUNTOS = {"codex": 2.0, "agy": 1.0}
+# Antigravity: sus lecturas saltan hasta ~1 punto (se vio el cupo «subir» tras un trabajo): hacen falta más puntos.
+MIN_PUNTOS = {"codex": 2.0, "agy": 3.0}
 PLAN_PRIOR_CODEX = "plus"  # el plan con que se midieron los valores de arranque de Codex
 # Sin trabajos medidos de ese modelo: se escala por su nivel de consumo
 MULT_CONSUMO = {"muy bajo": 0.4, "bajo": 0.6, "medio": 1.0, "alto": 1.8, "muy alto": 3.0}
@@ -194,6 +195,33 @@ def medir(t, otros, cal_cuenta):
     return out
 
 
+def _grupos_agy(ia, historial):
+    """[(Mequiv sumados, {ventana: puntos que bajó el cupo})] por cada grupo de trabajos que se solaparon."""
+    grupo = AGY_GRUPO.get(ia)
+    xs = sorted((t for t in historial if AGY_GRUPO.get(t["ia"]) == grupo and t.get("fin")), key=inicio)
+    grupos, actual, fin = [], [], 0.0
+    for t in xs:
+        if actual and inicio(t) >= fin:
+            grupos.append(actual)
+            actual = []
+        actual.append(t)
+        fin = max(fin if len(actual) > 1 else 0.0, t["fin"])
+    if actual:
+        grupos.append(actual)
+    out = []
+    for g in grupos:
+        if any(t.get("mequiv") is None for t in g):
+            continue  # uno sin medir: la bajada del cupo no se puede repartir
+        antes = (g[0].get("cupo_antes") or {}).get(grupo)
+        despues = (max(g, key=lambda t: t["fin"]).get("cupo_despues") or {}).get(grupo)
+        m = sum(t["mequiv"] for t in g)
+        if antes and despues and m > 0:
+            baja = {w: antes[w] - despues[w] for w in VENTANAS if w in antes and w in despues}
+            if all(b >= 0 for b in baja.values()):  # el cupo no sube al gastar: una bajada negativa es lectura mala
+                out.append((m, baja))
+    return out
+
+
 def _baja(t, otros):
     """Puntos que bajó el cupo de Antigravity durante el trabajo t, si corrió solo en su grupo; si no, None."""
     grupo = AGY_GRUPO.get(t["ia"])
@@ -290,10 +318,10 @@ def calibracion(ia, carpeta_cuenta, cache_file, historial):
                            "historial para calibrarlo")
             out["sin_calibrar"] = True
         return out
-    # Antigravity: lo que bajó el cupo entre todos los trabajos que corrieron solos, sobre sus Mequiv. Sumados,
-    # el ruido de cada lectura se compensa.
-    pares = [(t["mequiv"], b) for t in historial if t["ia"] == ia and t.get("mequiv")
-             for b in [_baja(t, historial)] if b]
+    # Antigravity: lo que bajó el cupo sobre los Mequiv gastados, sumado entre trabajos para compensar el ruido de
+    # cada lectura. Los que corrieron a la vez en el mismo grupo cuentan juntos: el cupo antes del primero y después
+    # del último, contra los Mequiv de todos (al orquestar, lo normal es lanzarlos en paralelo).
+    pares = _grupos_agy(ia, historial)
     out = {}
     for w in VENTANAS:
         bajas = [(m, b[w]) for m, b in pares if w in b]
@@ -304,7 +332,7 @@ def calibracion(ia, carpeta_cuenta, cache_file, historial):
     else:
         out.update({w: out[w] or PRIOR_CAL[ia][w] for w in VENTANAS})
         out["base"] = ("valores de arranque (medidos en un plan de 20 USD de Google): tus trabajos de Antigravity "
-                       f"aún no suman {MIN_PUNTOS['agy']:g} punto de cupo medido en cada ventana")
+                       f"aún no suman {MIN_PUNTOS['agy']:g} puntos de cupo medido en cada ventana")
         out["sin_calibrar"] = True
     return out
 

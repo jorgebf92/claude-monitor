@@ -107,6 +107,7 @@ declare module 'claude-code' {
       aviso: Shaped<string>
       catalogo: Shaped<Catalogo | null>
       reglasAqui: Shaped<boolean>
+      reglasVistas: Shaped<string | null>
     }
   }
 }
