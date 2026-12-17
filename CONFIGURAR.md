@@ -75,21 +75,34 @@ Con `PY WIDGET --ctl config-set <clave> <valor>`:
 
 No la pidas en el chat. La clave se escribe en la pantalla de opciones que muestra Claude Code al instalar el plugin («Clave de OpenRouter»); se guarda cifrada y el recolector se reinicia solo con ella. Si la persona la dejó vacía al instalar, dile que abra `/plugin` en una terminal con Claude Code, elija **monitor** y busque la opción para configurarlo; si su versión no la ofrece, que desinstale y vuelva a instalar el plugin con la línea del README, y la escriba en esa pantalla.
 
-### 7. Varias cuentas (solo si las tiene)
+### 7. Otras cuentas de Claude y de ChatGPT
 
-Cada cuenta extra vive en su propia carpeta:
+Aunque en el paso 2 no lo haya dicho, pregunta siempre, en una pregunta con opciones (Sí / No / Más tarde):
 
-- Codex: la persona inicia sesión con `CODEX_HOME=<carpeta> codex login` (en PowerShell: `$env:CODEX_HOME="<carpeta>"; codex login`).
-- Claude: abre Claude Code con `CLAUDE_CONFIG_DIR=<carpeta>` e inicia sesión una vez.
+> ¿Tienes otra cuenta de Claude (por ejemplo, la del trabajo o una segunda suscripción) que quieras vincular? El panel te mostrará su cupo y podrás mandarle trabajo: lo hará con sus propios tokens, sin gastar los de esta cuenta.
 
-Luego: `PY WIDGET --ctl cuenta-add codex "<Nombre>" "<carpeta>"` (o `claude`). Quitar: `--ctl cuenta-del codex "<Nombre>"`.
+Si dice que sí, guíala:
+
+1. Elige con ella un nombre corto (por ejemplo `Trabajo`) y una carpeta para esa cuenta: `~/.claude-<nombre en minúsculas>` (en Windows, `$HOME\.claude-<nombre>`).
+2. Que inicie sesión ella, en su terminal, con la otra cuenta (tú no ves ni escribes su contraseña):
+   - Windows (PowerShell): `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-trabajo"; claude`
+   - macOS / Linux: `CLAUDE_CONFIG_DIR=~/.claude-trabajo claude`
+
+   Dentro escribe `/login`, entra con la otra cuenta y cierra `claude`. Que te avise al terminar.
+3. Vincúlala: `PY WIDGET --ctl cuenta-add claude "<Nombre>" "<carpeta>"`.
+4. Comprueba: `PY WIDGET --ctl actualizar`, espera un minuto y luego `--ctl diagnostico` deben mostrar «Claude · <Nombre>» en ✅. Si sale «sin datos», la sesión de esa carpeta no quedó iniciada: repite el paso 2. En macOS el token puede quedar en el Llavero y no en la carpeta: dilo si pasa.
+5. Explícale en dos líneas cómo usarla: en el chat basta con «mándalo a mi otra cuenta de Claude» (o «a mi cuenta <Nombre>»); el agente trabaja en una copia aislada del proyecto con los tokens de esa cuenta, solo lee y edita archivos (no corre comandos), y Claude revisa y pide permiso antes de aplicar los cambios.
+
+Pregunta lo mismo por otra cuenta de ChatGPT si usa Codex: se inicia sesión con `CODEX_HOME=<carpeta> codex login` (en PowerShell: `$env:CODEX_HOME="<carpeta>"; codex login`) y se vincula con `PY WIDGET --ctl cuenta-add codex "<Nombre>" "<carpeta>"`.
+
+Quitar una cuenta: `PY WIDGET --ctl cuenta-del claude "<Nombre>"` (o `codex`).
 
 ### 8. Reparto de trabajo entre IAs (solo si tiene más de un servicio de IA)
 
-Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo planifica y revisa y manda el resto a sus otras IAs, cada una gastando su propio cupo; cada envío pide permiso.
+Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo planifica y revisa y manda el resto a sus otras IAs (también a las otras cuentas de Claude que vinculó en el paso 7), cada una gastando su propio cupo; cada envío pide permiso.
 
 1. `PY WIDGET --ctl modelos --refrescar` devuelve los modelos de cada servicio con su `consumo` (muy bajo … muy alto) y el `reparto` actual. Muestra los relevantes y pregunta si quiere cambiar alguno; los valores por defecto sirven.
-2. Para cambiar: `PY WIDGET --ctl reparto-set <clave> <valor>` con `orquestador` (Opus 5.5 o superior, Fable o Mythos), `umbral_pct` (por defecto 30), `codex`, `gemini`, `agy_claude`, `subagente`.
+2. Para cambiar: `PY WIDGET --ctl reparto-set <clave> <valor>` con `orquestador` (Opus 5.5 o superior, Fable o Mythos), `umbral_pct` (por defecto 30), `codex`, `gemini`, `agy_claude`, `claude` (el modelo para sus otras cuentas de Claude), `subagente`.
 3. Pregunta dónde lo quiere: en todas sus sesiones (recomendado), solo en un proyecto, o no. Dile que lo active con `/monitor reglas todas` o `/monitor reglas proyecto` (este último dentro del proyecto), o desde el panel. Si prefiere que lo hagas tú: `PY WIDGET --ctl reparto-set alcance todas`, o `reparto-set alcance proyecto` más `reparto-proyecto-add "<carpeta del proyecto>"`.
 
 ### 9. Terminar
@@ -97,4 +110,5 @@ Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo 
 1. Corre `--ctl diagnostico` una última vez y muestra qué quedó en ✅, ❌ y ➖.
 2. Dile a la persona que escriba `/monitor` para abrir el panel y `/widget` si quiere el widget flotante en el escritorio.
 3. Si algo quedó en ❌, deja el paso exacto que falta, en una línea.
-4. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).
+4. Si vinculó otra cuenta de Claude, recuérdale en una línea cómo mandarle trabajo («mándalo a mi otra cuenta de Claude»). Si dijo «Más tarde» en el paso 7, dile que puede pedirte «vincula mi otra cuenta de Claude» cuando quiera.
+5. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).
