@@ -984,9 +984,10 @@ EMOJI_NOMBRE = {"🖥️": "pc", "🌡️": "temp", "⚙️": "cpu", "🎮": "gp
                 "☁️": "vps", "❤️": "salud", "📈": "carga", "📊": "monitor", "🔅": "opacidad", "◐": "tema"}
 # Color propio de cada marca; se mezcla con un gris para que quede sobrio.
 MARCA = {"claude": (217, 119, 87), "openai": (16, 163, 127), "gemini": (120, 140, 240), "antigravity": (90, 150, 240),
-         "colab": (240, 160, 40), "openrouter": (148, 140, 220), "ai": (150, 130, 240)}
+         "colab": (240, 160, 40), "openrouter": (148, 140, 220), "ai": (150, 130, 240), "nvidia": (118, 185, 0),
+         "opencode": (200, 200, 200)}
 LINEA = ("monitor", "disco", "carga", "tema")      # emoji que como silueta quedaban en mancha: se dibujan como línea
-GLIFO = ("claude", "openai", "openrouter")  # logos con fondo: se queda solo el símbolo
+GLIFO = ("claude", "openai", "openrouter", "nvidia", "opencode")  # logos con fondo: se queda solo el símbolo
 
 
 def icon_name(ic):
@@ -1144,6 +1145,7 @@ class App:
         self.draw_slider()
         tk.Frame(self.frame, bg=self.bg, width=self.px(390), height=1).pack()  # ancho mínimo estable
 
+        self._filas = self.firma_filas()
         for sid, sicon, stitle, skeys, rows in layout():
             card = tk.Frame(self.frame, bg=self.card, padx=self.px(10), pady=self.px(7))
             card.pack(fill="x", pady=(self.px(6), 0))
@@ -1218,6 +1220,7 @@ class App:
         threading.Thread(target=poll_remote, daemon=True).start()
         self.tick()
         r.after(3000, self.keep_on_screen)
+        r.after(30000, self.revisar_filas)
 
     def px(self, n):
         return int(round(n * self.k))
@@ -1311,6 +1314,18 @@ class App:
         if save:
             UI["opacidad_fondo"] = v
             save_ui()
+
+    @staticmethod
+    def firma_filas():
+        return [k for *_, rows in layout() for *_, k in rows]
+
+    def revisar_filas(self):
+        """Si cambió qué filas hay (p. ej. apareció la clave de NVIDIA), reabre el widget con las nuevas."""
+        if self.firma_filas() != self._filas:
+            subprocess.Popen([sys.executable, os.path.abspath(__file__)] + sys.argv[1:], cwd=BASE, creationflags=NO_WIN)
+            self.root.destroy()
+            return
+        self.root.after(30000, self.revisar_filas)
 
     def toggle_theme(self):
         """Cambia día/noche y reinicia el widget (los colores se fijan al arrancar)."""
