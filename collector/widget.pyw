@@ -372,6 +372,42 @@ def _cache_claude(filas=None):
         pass
 
 
+# Lo mismo que usa `claude` para renovar su token (cliente público de Claude Code, sin secreto).
+OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
+OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+
+
+def renovar_token_claude(ruta):
+    """Renueva el token vencido de una cuenta y lo guarda en su .credentials.json, como haría `claude`.
+
+    Relee el archivo justo antes por si `claude` ya lo renovó, cambia solo los campos del token y escribe con un
+    reemplazo atómico, así `claude` sigue leyendo el token nuevo. Devuelve el claudeAiOauth vigente o None."""
+    try:
+        todo = json.load(open(ruta, encoding="utf-8"))
+        o = todo["claudeAiOauth"]
+        if o.get("expiresAt", 0) / 1000 > time.time() + 300:
+            return o  # ya lo renovó otro
+        cuerpo = json.dumps({"grant_type": "refresh_token", "refresh_token": o["refreshToken"],
+                             "client_id": OAUTH_CLIENT_ID}).encode()
+        rq = urllib.request.Request(OAUTH_TOKEN_URL, data=cuerpo, method="POST", headers={
+            "Content-Type": "application/json", "User-Agent": "monitor-widget"})
+        with urllib.request.urlopen(rq, timeout=15) as r:
+            n = json.loads(r.read())
+        o["accessToken"] = n["access_token"]
+        if n.get("refresh_token"):
+            o["refreshToken"] = n["refresh_token"]
+        o["expiresAt"] = int((time.time() + float(n.get("expires_in", 3600))) * 1000)
+        if n.get("scope"):
+            o["scopes"] = n["scope"].split()
+        tmp = ruta + ".monitor-tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(todo, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, ruta)
+        return o
+    except Exception:
+        return None
+
+
 def claude_api(suf="", carpeta=None):
     """Uso real de una cuenta con el token que dejó `claude` en su carpeta. False: no hay token legible."""
     if time.time() - _claude_last.get(suf, 0) < 180:  # consulta como mucho cada 3 min
@@ -382,11 +418,14 @@ def claude_api(suf="", carpeta=None):
         o = json.load(open(os.path.join(carpeta, ".credentials.json"), encoding="utf-8"))["claudeAiOauth"]
     except Exception:  # en macOS el token está en el Llavero, no en un archivo
         return False
-    if o.get("expiresAt", 0) / 1000 < time.time():
-        # El widget no renueva el token (podría cerrar la sesión del CLI); lo renueva `claude` al usarse.
-        put(k5, "token vencido", WARN, sub="abre `claude` con esa cuenta para renovarlo")
-        put(k7, "token vencido", WARN)
-        return True
+    if o.get("expiresAt", 0) / 1000 < time.time() + 60:
+        # Vencido: renovarlo como `claude` (si alguien lo usa a la vez, el archivo ya trae el nuevo y se toma ese).
+        o = renovar_token_claude(os.path.join(carpeta, ".credentials.json"))
+        if not o:
+            put(k5, "token vencido", WARN, sub="no se pudo renovar: abre `claude` con esa cuenta")
+            put(k7, "token vencido", WARN)
+            _claude_last[suf] = time.time()  # no reintentar en cada vuelta
+            return True
     rq = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
         "Authorization": "Bearer " + o["accessToken"], "anthropic-beta": "oauth-2025-04-20",
         "User-Agent": "monitor-widget"})
