@@ -36,6 +36,18 @@ En la app de escritorio: botón **+** junto al cuadro de mensaje → **Plugins**
 
 Al instalar te pide, opcionalmente, tu clave de OpenRouter: se guarda cifrada y solo la usa el recolector local.
 
+## Actualizar
+
+Lo que ya instalaste es una copia de cuando lo instalaste. Para que se actualice solo, actívalo una vez: escribe `/plugin`, ve a la pestaña **Marketplaces**, elige `claude-monitor` y activa la actualización automática. Claude Code la revisa unos minutos después de tu primer mensaje de cada sesión y la versión nueva carga al abrir la siguiente sesión (o con `/reload-plugins`).
+
+Para actualizar a mano, en una terminal:
+
+```
+claude plugin update monitor@claude-monitor
+```
+
+Luego reinicia Claude Code (o abre una sesión nueva) y, si usas el widget de escritorio, ciérralo y ábrelo con `/widget` dos veces: es un programa aparte y sigue con el código viejo mientras esté abierto. La versión instalada se ve con `claude plugin list`.
+
 ## Primeros pasos
 
 **La forma fácil:** después de instalar, escribe a Claude:
