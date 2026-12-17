@@ -1,6 +1,6 @@
 # Monitor: tus cuotas de IA y un reparto de trabajo que no se pisa
 
-Un mod para Claude Code que pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
+Un mod para Claude Code que pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter, NVIDIA), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
 
 ## Qué hace
 
@@ -16,7 +16,7 @@ Un mod para Claude Code que pone junto al chat un panel con lo que te queda en c
 - Claude Code.
 - Python 3.9 o superior en el PATH (`python`, `python3` o `py`).
 - Paquetes de Python: `psutil` (obligatorio) y `Pillow` (para iconos y widget). El panel de configuración los instala con un botón.
-- Opcionales, según lo que uses: [Codex CLI](https://github.com/openai/codex), Antigravity CLI (`agy`), `google-colab-cli`, una clave de OpenRouter, un VPS accesible por `ssh`, y `git` para delegar.
+- Opcionales, según lo que uses: [Codex CLI](https://github.com/openai/codex), Antigravity CLI (`agy`), `google-colab-cli`, una clave de OpenRouter, una clave de NVIDIA ([build.nvidia.com](https://build.nvidia.com/settings/api-keys), gratis) con [opencode](https://opencode.ai) (`npm i -g opencode-ai`), un VPS accesible por `ssh`, y `git` para delegar.
 
 ## Instalación
 
@@ -34,7 +34,7 @@ claude plugin install monitor --marketplace jorgebf92/claude-monitor
 
 En la app de escritorio: botón **+** junto al cuadro de mensaje → **Plugins** → **Add marketplace** con `jorgebf92/claude-monitor` → **Add plugin**.
 
-Al instalar te pide, opcionalmente, tu clave de OpenRouter: se guarda cifrada y solo la usa el recolector local.
+Al instalar te pide, opcionalmente, tus claves de OpenRouter y de NVIDIA: se guardan cifradas y solo las usa el recolector local.
 
 ## Actualizar
 
@@ -62,6 +62,7 @@ Claude revisará tu equipo, te dirá qué falta y te guiará paso a paso ([CONFI
 2. Pulsa **Configurar** (o `/monitor setup`) y arregla lo que salga en ❌.
 3. Elige si quieres el reparto entre IAs **en todas tus sesiones**, **solo en este proyecto** o no. También con `/monitor reglas todas | proyecto | sesion | off`.
 4. ¿Tienes otra cuenta de Claude con plan de pago? Vincúlala con `/monitor cuenta <Nombre>` (ej.: `/monitor cuenta Trabajo`): se abre una terminal para iniciar sesión con ella y el Monitor la vincula solo. Verás su cupo y podrás mandarle trabajo. `/monitor cuentas` las lista y `/monitor cuenta quitar <Nombre>` la desvincula.
+5. ¿Quieres modelos gratis sin tope de tokens? Crea una clave en [build.nvidia.com](https://build.nvidia.com/settings/api-keys), instala opencode (`npm i -g opencode-ai`) y guarda la clave en una terminal con `opencode auth login -p nvidia` (o en la opción del plugin «Clave de NVIDIA»). El Monitor la lee de ahí en menos de un minuto, sin reiniciar. El panel muestra qué modelos de NVIDIA responden y Claude puede mandarles trabajo: «mándalo a NVIDIA» o «mándalo a opencode».
 
 ## Manejar el widget
 
@@ -81,7 +82,7 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 |---|---|
 | `opciones_delegar` | Lista tus cuentas con el cupo que les queda y los modelos con su consumo. Claude la usa para preguntarte con qué cuenta y modelo lanzar cada agente |
 | `estimar_cupo` | Antes de delegar, calcula cuánto cupo gastará el trabajo en esa cuenta y si alcanza. Si no alcanza, dice qué archivos caben ahora y en qué otra cuenta cabe el resto, para dividir el trabajo. Aprende de lo que gastó cada trabajo anterior. Se calibra con el plan de cada cuenta: Codex con el historial de sus sesiones y Antigravity con tus trabajos. Mientras no hay datos, lo avisa y Claude manda primero un trabajo pequeño para medir |
-| `delegar` | Manda un encargo a Codex, Gemini, Claude de Antigravity u otra cuenta tuya de Claude (añadida en «Cuentas extra de Claude»; su agente solo lee y edita, no corre comandos), con la cuenta y el modelo elegidos y los archivos que puede tocar |
+| `delegar` | Manda un encargo a Codex, Gemini, Claude de Antigravity, otra cuenta tuya de Claude u opencode (sus agentes solo leen y editan, no corren comandos), con la cuenta y el modelo elegidos y los archivos que puede tocar |
 | `continuar_trabajo` | Si un trabajo se corta por falta de cupo, lo continúa con otra IA o cuenta sobre la misma copia, sin perder lo que ya hizo |
 | `trabajos` | Lista los trabajos o muestra uno: qué cambió y si tocó algo fuera de su reserva |
 | `trabajo_diff` | El diff de un trabajo, para revisarlo |
@@ -115,6 +116,9 @@ En macOS, Claude guarda su sesión en el Llavero, así que la cuota de Claude pu
 
 - Las cuotas se leen de servicios que pueden cambiar sin aviso (el uso de Claude, `agy usage`, el catálogo de Codex). Si algo deja de leerse, el panel lo marca.
 - Gemini y Antigravity muestran solo la cuenta con sesión iniciada.
+- NVIDIA no tiene tope de tokens ni dice cuánto te queda: limita a unas 40 peticiones por minuto. Por eso su fila muestra los modelos que responden con tu clave (se prueban una vez al día con 1 token cada uno) y los tokens que gastaron tus trabajos, no una barra. A veces NVIDIA está saturado (error 503): el trabajo queda «sin cupo», lo hecho se conserva y se continúa.
+- La fila de opencode muestra cuántos modelos gratis tienes y los tokens y el costo de todo lo que usaste con opencode (tú o los trabajos), hoy y en 30 días, leídos de `opencode stats`.
+- opencode usa los proveedores que tenga configurados. Los modelos gratis (NVIDIA y los `-free` de opencode) vienen encendidos; los que cobran por uso con una clave de API vienen apagados y se activan en `/monitor setup`.
 - Los precios de Gemini usados para comparar consumo vienen de guías públicas, no de la página oficial de Google; Codex no publica precios y su consumo se estima por la descripción de cada modelo.
 
 ## Licencia

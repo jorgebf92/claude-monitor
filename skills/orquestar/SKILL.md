@@ -1,6 +1,6 @@
 ---
 name: orquestar
-description: Orquesta una tarea grande repartiéndola entre tus IAs (Codex, Gemini, Claude en Antigravity, tus otras cuentas de Claude) con la herramienta delegar del plugin Monitor, en copias aisladas y sin que se pisen; tú planificas y revisas. Úsala para una épica o una tarea de varios archivos, sola o con /loop para trabajo nocturno.
+description: Orquesta una tarea grande repartiéndola entre tus IAs (Codex, Gemini, Claude en Antigravity, tus otras cuentas de Claude, opencode con NVIDIA) con la herramienta delegar del plugin Monitor, en copias aisladas y sin que se pisen; tú planificas y revisas. Úsala para una épica o una tarea de varios archivos, sola o con /loop para trabajo nocturno.
 ---
 
 # Orquestar con delegar
@@ -23,6 +23,8 @@ La estimación mejora sola: cada trabajo anota lo que gastó de verdad y las sig
 **Plan sin calibrar.** Si la estimación trae `sin_calibrar`, los % salen de valores de arranque medidos en planes de 20 USD, no del plan de esa cuenta: con un plan más chico se queda corta y el trabajo puede cortarse a medias. Antes del trabajo grande, delega uno pequeño (1-2 archivos, una parte real de la tarea) en esa cuenta, espera a que termine y vuelve a estimar. Codex se calibra con el historial de sus sesiones; Antigravity y tus otras cuentas de Claude, sumando lo que bajó el cupo en tus trabajos.
 
 **Otra cuenta de Claude** (ia `claude`): su cupo es aparte del de esta sesión. Su agente solo lee y edita archivos, no corre comandos: dale encargos de código o redacción, no los que necesitan instalar o probar; los tests los corres tú al revisar.
+
+**opencode** (ia `opencode`, modelo `proveedor/modelo`): sin cupo que estimar; los modelos gratis (NVIDIA y los `-free`) no tienen tope de tokens. Como la otra cuenta de Claude, solo lee y edita. Rinde menos que Codex o Claude: dale tareas acotadas con instrucciones precisas y revísalas con más cuidado. NVIDIA limita a unas 40 peticiones por minuto y a veces está saturado (503): el trabajo queda en sin_cupo y se continúa con el mismo modelo en unos minutos o con otro.
 
 ### Preguntar cuenta y modelo
 Con eso, **pregunta a la persona con qué cuenta y modelo corre cada uno**, en una sola pregunta con opciones (AskUserQuestion), una por trabajo (hasta 4; si son más, agrúpalos por IA):

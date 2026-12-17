@@ -38,8 +38,21 @@ DATOS = os.environ.get("MONITOR_DATOS") or os.path.join(HOME, "monitor-widget") 
 os.makedirs(DATOS, exist_ok=True)
 CFG_FILE = os.path.join(DATOS, "config.json")
 CFG_DEFECTO = {"vps_host": "", "openrouter_api_key": "", "openrouter_alerta_usd": 5, "colab_unidades_mes": 200,
-               "intervalo_local_s": 3, "intervalo_remoto_s": 60}
+               "intervalo_local_s": 3, "intervalo_remoto_s": 60, "opencode_pago": False}
 CFG = {}
+
+
+def clave_opencode(proveedor):
+    """Clave de API que guardó `opencode auth login` para ese proveedor ("" si no hay)."""
+    for base in (os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local", "share"),):
+        try:
+            d = json.load(open(os.path.join(base, "opencode", "auth.json"), encoding="utf-8"))
+            e = d.get(proveedor) or {}
+            if e.get("type") == "api" and isinstance(e.get("key"), str):
+                return e["key"].strip()
+        except Exception:
+            pass
+    return ""
 
 
 def cargar_cfg():
@@ -53,6 +66,10 @@ def cargar_cfg():
             json.dump(nuevo, open(CFG_FILE, "w", encoding="utf-8"), indent=1)
     if os.environ.get("MONITOR_OPENROUTER_KEY"):
         nuevo["openrouter_api_key"] = os.environ["MONITOR_OPENROUTER_KEY"]
+    # NVIDIA: la opción del plugin, NVIDIA_API_KEY del sistema o la que guardó `opencode auth login`;
+    # nunca se escribe en config.json
+    nuevo["nvidia_api_key"] = (os.environ.get("MONITOR_NVIDIA_KEY") or os.environ.get("NVIDIA_API_KEY")
+                               or clave_opencode("nvidia"))
     CFG.clear()
     CFG.update(nuevo)
 
@@ -108,7 +125,8 @@ CUOTAS_FILE = os.path.join(DATOS, "cuotas.json")
 CUOTAS = {"claude5": "Claude Pro 5h", "claude7": "Claude Pro semanal", "codex5": "Codex 5h", "codex7": "Codex semanal",
           "gemini5": "Gemini (agy) 5h", "gemini7": "Gemini (agy) semanal",
           "agy3p5": "Claude/GPT en Antigravity 5h", "agy3p7": "Claude/GPT en Antigravity semanal",
-          "colab": "Colab unidades de cómputo", "or": "OpenRouter saldo USD"}
+          "colab": "Colab unidades de cómputo", "or": "OpenRouter saldo USD",
+          "nv": "NVIDIA (sin tope de tokens: límite por minuto)", "oc": "opencode (modelos gratis y de pago)"}
 
 
 def nombres_cuotas():
@@ -161,7 +179,8 @@ def dump_estado():
         secs.append({"id": sid, "icono": sicon, "img": icon_name(sicon), "titulo": stitle, "resumen": list(skeys), "filas": filas})
     data = {"actualizado": datetime.now().isoformat(timespec="seconds"), "epoch": time.time(),
             "firma": os.environ.get("MONITOR_FIRMA", ""),
-            "pid": os.getpid(), "secciones": secs, "trabajos": trabajos_recientes()}
+            "pid": os.getpid(), "secciones": secs, "trabajos": trabajos_recientes(),
+            "opencode": bool(shutil.which("opencode"))}
     tmp = ESTADO_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
@@ -180,7 +199,8 @@ def trabajos_recientes():
                             "estado": t["estado"], "archivos": t["archivos"], "nota": t.get("nota", ""),
                             "proyecto": os.path.basename(t["proyecto"]),
                             "minutos": round(((t.get("fin") or time.time()) - t["inicio"]) / 60, 1),
-                            "gasto_pct": (t.get("consumo") or {}).get("pct"), "estimado_pct": t.get("estimado_pct")})
+                            "gasto_pct": (t.get("consumo") or {}).get("pct"), "estimado_pct": t.get("estimado_pct"),
+                            "tokens": t.get("tokens"), "costo_usd": t.get("costo_usd")})
         return out[:8]
     except Exception:
         return []
@@ -624,6 +644,195 @@ def openrouter():
         put("or", "error", BAD, sub=e.__class__.__name__)
 
 
+# ---------------- NVIDIA ----------------
+NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_FILE = os.path.join(DATOS, "nvidia.json")  # modelos que funcionan con tu clave (se prueban 1 vez al día)
+NVIDIA_NO_CHAT = re.compile(r"embed|rerank|clip|guard|safety|detector|pii|translate|retriever|calibration|"
+                            r"starcoder|decision|decider|tts|whisper|flux|image|cosmos-transfer|paligemma", re.I)
+_nv = {"probando": False}
+
+
+def _nv_pedir(clave, ruta, cuerpo=None, timeout=15):
+    rq = urllib.request.Request(NVIDIA_URL + ruta, data=json.dumps(cuerpo).encode() if cuerpo else None,
+                                headers={"Authorization": "Bearer " + clave, "Accept": "application/json",
+                                         "Content-Type": "application/json", "User-Agent": "monitor-widget"})
+    with urllib.request.urlopen(rq, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def _catalogo_opencode():
+    """{id de NVIDIA: costo de salida} del catálogo de opencode (sus modelos conocidos)."""
+    try:
+        d = json.load(open(os.path.join(HOME, ".cache", "opencode", "models.json"), encoding="utf-8"))
+        return d.get("nvidia", {}).get("models", {}), d
+    except Exception:
+        return {}, {}
+
+
+def _nv_huella(clave):
+    import hashlib
+    return hashlib.sha256(clave.encode()).hexdigest()[:12]
+
+
+def probar_nvidia(clave):
+    """Prueba cada modelo de chat de la lista de NVIDIA con una consulta de 1 token y anota cuáles responden."""
+    from concurrent.futures import ThreadPoolExecutor
+    _nv["probando"] = True
+    try:
+        ids = sorted(m["id"] for m in _nv_pedir(clave, "/models")["data"] if not NVIDIA_NO_CHAT.search(m["id"]))
+
+        def una(mid):
+            t0 = time.time()
+            try:
+                _nv_pedir(clave, "/chat/completions", {"model": mid, "max_tokens": 1,
+                                                       "messages": [{"role": "user", "content": "hola"}]}, 30)
+                demora[mid] = round(time.time() - t0, 1)
+                return mid, "ok"
+            except urllib.error.HTTPError as e:
+                return mid, "límite por minuto" if e.code == 429 else ("clave rechazada" if e.code in (401, 403)
+                                                                        else f"error {e.code}")
+            except Exception:
+                return mid, "no respondió"
+
+        demora = {}
+        with ThreadPoolExecutor(4) as ex:  # 4 a la vez: lejos del límite de ~40 por minuto
+            res = dict(ex.map(una, ids))
+        ok = [m for m, r in res.items() if r == "ok"]
+        cat, _ = _catalogo_opencode()
+        ok.sort(key=lambda m: demora.get(m, 99))  # el más rápido primero: es el de por defecto
+        d = {"epoch": time.time(), "firma": _nv_huella(clave), "funcionan": ok, "segundos": demora,
+             "fallan": {m: r for m, r in res.items() if r != "ok"},
+             "clave_rechazada": not ok and any(r == "clave rechazada" for r in res.values()),
+             "extra_opencode": [m for m in ok if m not in cat]}
+        tmp = NVIDIA_FILE + ".tmp"
+        json.dump(d, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        os.replace(tmp, NVIDIA_FILE)
+    except Exception:
+        pass
+    finally:
+        _nv["probando"] = False
+
+
+def nvidia_modelos():
+    try:
+        return json.load(open(NVIDIA_FILE, encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _num(txt):
+    """«29.6K» → 29600, «1.2M» → 1200000, «$0.05» → 0.05."""
+    t = txt.strip().replace("$", "").replace(",", "")
+    mult = {"K": 1e3, "M": 1e6, "B": 1e9}.get(t[-1:].upper(), 1)
+    try:
+        return float(t[:-1] if mult != 1 else t) * mult
+    except ValueError:
+        return 0.0
+
+
+def opencode_stats(dias):
+    """`opencode stats`: todo lo que gastó opencode (tú y los trabajos delegados) en los últimos N días.
+    {"costo": USD, "tokens": n, "modelos": {id: {"tokens": n, "costo": USD}}}, o None si falla."""
+    exe = shutil.which("opencode")
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "stats", "--pure", "--days", str(dias), "--tools", "0", "--models"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           creationflags=NO_WIN, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    out = {"costo": 0.0, "tokens": 0, "modelos": {}}
+    actual = None
+    for ln in r.stdout.splitlines():
+        m = re.match(r"\W*([A-Za-z][\w ./()-]*?)\s{2,}(\$?[\d.,]+[KMB]?)\s*\W*$", ln)
+        modelo = re.match(r"\W*(\w[\w.\-]*/[\w.\-/]+)\s*\W*$", ln)
+        if modelo:
+            actual = out["modelos"].setdefault(modelo.group(1), {"tokens": 0, "costo": 0.0})
+            continue
+        if not m:
+            continue
+        clave, valor = m.group(1).strip(), _num(m.group(2))
+        if actual is None:  # resumen general
+            if clave == "Total Cost":
+                out["costo"] = valor
+            elif clave in ("Input", "Output", "Cache Read", "Cache Write"):
+                out["tokens"] += int(valor)
+        elif clave in ("Input Tokens", "Output Tokens", "Cache Read", "Cache Write"):
+            actual["tokens"] += int(valor)
+        elif clave == "Cost":
+            actual["costo"] = valor
+    return out
+
+
+_oc = {"t": 0, "hoy": None, "mes": None}
+
+
+def opencode_uso():
+    """Estadísticas de opencode de hoy y de 30 días, leídas cada 5 min (en la ventana, cada minuto se repite)."""
+    if time.time() - _oc["t"] > 300:
+        _oc.update(t=time.time(), hoy=opencode_stats(1), mes=opencode_stats(30))
+    return _oc["hoy"], _oc["mes"]
+
+
+def tokens_nvidia():
+    """Tokens que gastaste en modelos de NVIDIA (con opencode, tú o los trabajos): (hoy, 30 días)."""
+    hoy, mes = opencode_uso()
+
+    def suma(st):
+        return sum(v["tokens"] for k, v in ((st or {}).get("modelos") or {}).items() if k.startswith("nvidia/"))
+
+    return suma(hoy), suma(mes)
+
+
+def opencode_fila():
+    exe = shutil.which("opencode")
+    if not exe:
+        put("oc", "no instalado", DIM, sub="instala opencode: npm i -g opencode-ai")
+        return
+    lista = modelos().get("opencode") or []
+    gratis = [x for x in lista if not x["pago"]]
+    de_pago = len(lista) - len(gratis)
+    hoy, mes = opencode_uso()
+    if hoy is None:
+        put("oc", f"{len(gratis)} gratis", OK, None, "no se pudo leer opencode stats")
+        return
+    costo = (mes or {}).get("costo", 0)
+    sub = f"hoy {_miles(int(hoy['tokens']))} · 30 días {_miles(int((mes or {}).get('tokens', 0)))} tokens"
+    sub += f" · ${costo:.2f}" if costo else " · $0"
+    if de_pago:
+        sub += f" · {de_pago} de pago " + ("activados" if CFG.get("opencode_pago") else "apagados")
+    put("oc", f"{len(gratis)} gratis", WARN if costo else OK, None, sub)
+
+
+def _miles(n):
+    return f"{n / 1e6:.1f} M" if n >= 1e6 else f"{n / 1e3:.0f} k" if n >= 1000 else str(n)
+
+
+def nvidia():
+    clave = CFG.get("nvidia_api_key", "")
+    if not clave:
+        put("nv", "sin clave", DIM, sub="en una terminal: opencode auth login -p nvidia (o la opción del plugin «Clave de NVIDIA»)")
+        return
+    d = nvidia_modelos()
+    viejo = d.get("firma") != _nv_huella(clave) or time.time() - d.get("epoch", 0) > 86400
+    if viejo and not _nv["probando"]:
+        _nv["probando"] = True  # antes de lanzar el hilo: el siguiente ciclo no lanza otro
+        threading.Thread(target=probar_nvidia, args=(clave,), daemon=True).start()
+    if d.get("firma") != _nv_huella(clave):
+        put("nv", "probando…", DIM, sub="probando qué modelos funcionan con tu clave (1 token cada uno)")
+        return
+    if d.get("clave_rechazada"):
+        put("nv", "clave rechazada", BAD, sub="vuelve a guardarla: opencode auth login -p nvidia (o la opción del plugin)")
+        return
+    hoy, mes = tokens_nvidia()
+    n = len(d.get("funcionan") or [])
+    limite = any(r == "límite por minuto" for r in (d.get("fallan") or {}).values())
+    put("nv", f"{n} modelos", OK if n else WARN, None,
+        f"sin tope de tokens · ~40/min · hoy {_miles(hoy)} · 30 días {_miles(mes)} tokens"
+        + (" · ¡límite por minuto alcanzado!" if limite else ""))
+
+
 # ---------------- VPS ----------------
 VPS_CMD = ("cat /proc/loadavg; nproc; free -b | awk '/Mem:/{print $2,$3,$7}'; "
            "df -B1 / | awk 'NR==2{print $2,$3,$4}'; cut -d. -f1 /proc/uptime; "
@@ -669,7 +878,7 @@ def vps():
         put("vhealth", "SIN CONEXIÓN", BAD, sub=e.__class__.__name__)
 
 
-REMOTE = (claude_rl, codex_rl, gemini_quota, colab, openrouter, vps)
+REMOTE = (claude_rl, codex_rl, gemini_quota, colab, openrouter, nvidia, opencode_fila, vps)
 
 
 BANDERA = os.path.join(DATOS, "actualizar.ahora")  # el mod la crea para pedir una actualización inmediata
@@ -732,6 +941,10 @@ def layout():
     ia += [("logo:gemini", "Gemini 5h", "gemini5"), ("logo:gemini", "Gemini 7d", "gemini7"),
           ("logo:antigravity", "AG Claude/GPT 5h", "agy3p5"), ("logo:antigravity", "AG Claude/GPT 7d", "agy3p7"),
           ("logo:colab", "Colab", "colab"), ("logo:openrouter", "OpenRouter", "or")]
+    if CFG.get("nvidia_api_key"):
+        ia.append(("logo:nvidia", "NVIDIA", "nv"))
+    if shutil.which("opencode"):
+        ia.append(("logo:opencode", "opencode", "oc"))
     vps_rows = [("❤️", "Salud", "vhealth"), ("🧠", "RAM", "vram_"), ("💾", "Disco", "vdisk"), ("📈", "Carga", "vload")]
     return [("pc", "🖥️", "PC", ("cput", "ram"), pc),
             ("ia", "logo:ai", "TOKENS IA", ("claude5", "codex5", "gemini7"), ia),
@@ -1235,7 +1448,8 @@ class App:
 
 
 # ---------------- Diagnóstico y configuración (para /monitor setup) ----------------
-CLAVES_EDITABLES = {"vps_host": str, "colab_unidades_mes": float, "openrouter_alerta_usd": float, "intervalo_remoto_s": float}
+CLAVES_EDITABLES = {"vps_host": str, "colab_unidades_mes": float, "openrouter_alerta_usd": float, "intervalo_remoto_s": float,
+                    "opencode_pago": bool}
 COLAB_DIR = os.path.join(HOME, "tools", "colab-cli")
 
 
@@ -1314,6 +1528,18 @@ def diagnostico():
     item("or", "IA", "OpenRouter", True if hay_key and filas.get("or", {}).get("txt") != "error" else (False if hay_key else None),
          medido("or") if hay_key else "sin clave",
          "" if hay_key else "pon tu clave en la opción del plugin «Clave de OpenRouter» (se guarda cifrada)")
+    nv_key = bool(CFG.get("nvidia_api_key"))
+    nv_txt = filas.get("nv", {}).get("txt", "")
+    item("nvidia", "IA", "NVIDIA (build.nvidia.com)",
+         (nv_txt not in ("clave rechazada", "0 modelos")) if nv_key else None,
+         medido("nv") if nv_key else "sin clave",
+         "" if nv_key and nv_txt != "clave rechazada" else
+         "crea una clave en build.nvidia.com/settings/api-keys y guárdala en una terminal con: opencode auth login -p nvidia "
+         "(o en la opción del plugin «Clave de NVIDIA»)")
+    oc = shutil.which("opencode")
+    item("opencode", "IA", "opencode (delegar a NVIDIA y otros)", True if oc else None,
+         "instalado: elige su modelo abajo, en el reparto" if oc else "opencode no instalado",
+         "" if oc else "instala opencode: npm i -g opencode-ai")
     # VPS
     host = CFG.get("vps_host", "")
     v = filas.get("vhealth", {}).get("txt", "")
@@ -1362,7 +1588,12 @@ def config_set(clave, valor):
     if not tipo:
         return f"no se puede cambiar «{clave}» desde aquí"
     try:
-        v = tipo(valor.strip()) if tipo is not str else valor.strip()
+        if tipo is bool:
+            if valor.strip().lower() not in ("true", "false", "sí", "si", "no", "1", "0"):
+                return f"«{valor}»: usa true o false"
+            v = valor.strip().lower() in ("true", "sí", "si", "1")
+        else:
+            v = tipo(valor.strip()) if tipo is not str else valor.strip()
     except ValueError:
         return f"«{valor}» no es un número"
     if clave == "intervalo_remoto_s" and v < 15:
@@ -1488,7 +1719,7 @@ USOS = {  # para qué sirve cada familia (de la descripción de cada empresa)
 }
 REPARTO_DEFECTO = {"umbral_pct": 30, "orquestador": "claude-opus-5-5", "subagente": "claude-sonnet-5-5",
                    "codex": "", "gemini": "gemini-4-neon-medium", "agy_claude": "claude-sonnet-5-5-medium",
-                   "claude": "claude-sonnet-5-5",
+                   "claude": "claude-sonnet-5-5", "opencode": "",
                    "alcance": "", "proyectos": []}
 # alcance de las reglas: "" sin elegir, todas, proyecto (solo las carpetas de «proyectos»), sesion o ninguna
 ESFUERZOS = ("low", "medium", "high", "xhigh")
@@ -1573,11 +1804,65 @@ def _modelos_agy():
         return [], f"no se pudo leer la lista de Antigravity ({type(e).__name__})"
 
 
+def _modelos_opencode():
+    """Modelos que opencode puede usar (sus proveedores con sesión o clave), con su costo por millón de tokens.
+    Los de NVIDIA: solo los que respondieron con tu clave."""
+    exe = shutil.which("opencode")
+    if not exe:
+        return [], "opencode no instalado"
+    try:
+        import trabajos
+        env = trabajos.entorno_opencode(dict(os.environ, MONITOR_NVIDIA_KEY=CFG.get("nvidia_api_key", "")),
+                                        nvidia_modelos().get("extra_opencode"))
+        r = subprocess.run([exe, "models"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=90, creationflags=NO_WIN, env=env, stdin=subprocess.DEVNULL)
+        ids = [l.strip() for l in r.stdout.splitlines() if re.fullmatch(r"[\w.\-]+(?:/[\w.\-]+){1,2}", l.strip())]
+        nv = set(nvidia_modelos().get("funcionan") or [])
+        _, cat = _catalogo_opencode()
+        out = []
+        rapidos = nvidia_modelos().get("funcionan") or []  # ordenados del más rápido al más lento
+        ids.sort(key=lambda m: (not m.startswith("nvidia/"), not m.startswith("opencode/"),
+                                rapidos.index(m[7:]) if m[7:] in rapidos else 0, m))
+        for mid in ids:
+            prov, _, nombre = mid.partition("/")
+            if prov == "nvidia" and nombre not in nv:
+                continue
+            info = (cat.get(prov) or {}).get("models", {}).get(nombre) or {}
+            c = info.get("cost")
+            # Gratis solo si el catálogo lo dice (costo 0) o es NVIDIA; sin dato de precio se trata como de pago
+            precio = (float(c.get("input") or 0), float(c.get("output") or 0)) if isinstance(c, dict) else None
+            gratis = prov == "nvidia" or precio == (0.0, 0.0)
+            seg = (nvidia_modelos().get("segundos") or {}).get(nombre)
+            uso = (f"gratis (NVIDIA, ~40 peticiones por minuto{f', respondió en {seg:g} s' if seg else ''})"
+                   if prov == "nvidia" else "gratis") if gratis else \
+                (f"{precio[0]:g}/{precio[1]:g} $ por M de tokens" if precio else "de pago, precio desconocido")
+            out.append((mid, info.get("name") or nombre, uso, None if gratis else (precio or (0.0, 0.0))))
+        return out, ""
+    except Exception as e:
+        return [], f"no se pudo leer la lista de opencode ({type(e).__name__})"
+
+
+def nivel_opencode(precio):
+    if precio is None:
+        return "gratis"
+    if precio == (0.0, 0.0):
+        return "sin dato"
+    r = precio[1] / 10
+    return "muy bajo" if r < 0.3 else "bajo" if r < 0.9 else "medio" if r < 1.6 else "alto" if r < 3 else "muy alto"
+
+
+def modelo_opencode(mid):
+    """El modelo de opencode de la lista (o None): {id, nombre, consumo, precio, pago}."""
+    return next((x for x in modelos().get("opencode") or [] if x["id"] == mid), None)
+
+
 def modelos(refrescar=False):
     """Modelos a los que tiene acceso cada cuenta, con su consumo relativo. Se guarda 1 día en modelos.json."""
     try:
         cache = json.load(open(MODELOS_FILE, encoding="utf-8"))
-        if not refrescar and time.time() - cache.get("epoch", 0) < 86400:
+        # al día: menos de 1 día, ya con opencode y posterior a la última prueba de los modelos de NVIDIA
+        if (not refrescar and time.time() - cache.get("epoch", 0) < 86400 and "opencode" in cache
+                and cache.get("epoch", 0) >= nvidia_modelos().get("epoch", 0)):
             return cache
     except Exception:
         pass
@@ -1589,7 +1874,12 @@ def modelos(refrescar=False):
         out[empresa] = [{"id": i, "nombre": n, "consumo": nivel_consumo(i, d),
                          "precio": _precio(i), "uso": USOS.get(_familia(i), "") or d[:60],
                          "orquestador": empresa == "claude" and puede_orquestar(i)} for i, n, d in lista]
-    if out["claude"] or out["codex"] or out["agy"]:
+    lista, aviso = _modelos_opencode()
+    if aviso and shutil.which("opencode"):
+        out["avisos"].append(aviso)
+    out["opencode"] = [{"id": i, "nombre": n, "consumo": nivel_opencode(p), "precio": list(p) if p else None,
+                        "uso": u, "pago": p is not None, "orquestador": False} for i, n, u, p in lista]
+    if out["claude"] or out["codex"] or out["agy"] or out["opencode"]:
         json.dump(out, open(MODELOS_FILE, "w", encoding="utf-8"), ensure_ascii=False)
     return out
 
@@ -1600,6 +1890,8 @@ def cuenta_delegar(ia, nombre):
     sesión abierta en agy."""
     import trabajos
     nombre = (nombre or "").strip()
+    if ia == "opencode":  # sin cuentas: usa los proveedores que tenga opencode (y la clave de NVIDIA del plugin)
+        return "", ""
     extra = cuentas(ia)[1:] if ia in ("codex", "claude") else []
     if ia == "claude":
         if nombre.lower() in ("", "principal"):
@@ -1624,7 +1916,9 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
     ahora y dónde cabría el resto."""
     import trabajos, cupo
     if ia not in trabajos.IAS:
-        raise trabajos.Error("ia: codex, gemini, agy_claude o claude")
+        raise trabajos.Error("ia: " + trabajos.NOMBRES_IA)
+    if ia == "opencode":
+        return estimar_opencode(modelo, proyecto, archivos, encargo)
     proyecto = os.path.normpath(os.path.abspath(os.path.expanduser(proyecto or "")))
     if not os.path.isdir(proyecto):
         raise trabajos.Error(f"no existe la carpeta del proyecto: {proyecto}")
@@ -1667,6 +1961,52 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
     return est
 
 
+def modelo_opencode_elegido(modelo):
+    """El modelo de opencode a usar: el pedido, el de /monitor setup o el primero gratis (NVIDIA primero)."""
+    modelo = (modelo or reparto().get("opencode") or "").strip()
+    if modelo:
+        return modelo
+    lista = modelos().get("opencode") or []
+    gratis = [x["id"] for x in lista if not x["pago"]]
+    return next((m for m in gratis if m.startswith("nvidia/")), gratis[0] if gratis else "")
+
+
+def revisar_opencode(modelo):
+    """Error (texto) si no se puede delegar a ese modelo de opencode; "" si se puede."""
+    if not modelo:
+        return "no hay modelos de opencode: instala opencode y pon tu clave de NVIDIA (o inicia sesión en opencode)"
+    x = modelo_opencode(modelo)
+    if not x:
+        return f"opencode no tiene el modelo «{modelo}» (o con tu clave de NVIDIA no respondió). Mira opciones_delegar"
+    if x["pago"] and not CFG.get("opencode_pago"):
+        return (f"«{modelo}» cobra por uso ({x['uso']}) con tu clave de API, aparte de tus planes. Usa uno gratis, "
+                "o actívalos en /monitor setup («Permitir modelos de pago en opencode»)")
+    return ""
+
+
+def estimar_opencode(modelo, proyecto, archivos, encargo):
+    import cupo, trabajos
+    modelo = modelo_opencode_elegido(modelo)
+    err = revisar_opencode(modelo)
+    if err:
+        raise trabajos.Error(err)
+    x = modelo_opencode(modelo)
+    hist = [t for t in trabajos.todos(DATOS) if t.get("ia") == "opencode" and t.get("tokens")]
+    u = cupo.unidades(proyecto, archivos, encargo)[0] if os.path.isdir(proyecto or "") else 0
+    por_u = sorted(t["tokens"] / max(t.get("unidades") or 1, 1) for t in hist)
+    tok = int(por_u[len(por_u) // 2] * max(u, 1)) if por_u else None
+    est = {"ia": "opencode", "cuenta": "opencode", "modelo": modelo, "alcanza": "sí",
+           "tokens_estimados": tok,
+           "nota": ("sin tope de tokens" + (": NVIDIA limita a ~40 peticiones por minuto; si se corta, continúalo"
+                                            if modelo.startswith("nvidia/") else "")) if not x["pago"]
+           else f"cobra por uso: {x['uso']}"}
+    if x["pago"] and tok:
+        est["costo_estimado_usd"] = round(tok / 1e6 * (x["precio"][0] * 0.8 + x["precio"][1] * 0.2), 2)
+    if not hist:
+        est["nota"] += ". Aún no hay trabajos con opencode para estimar los tokens"
+    return est
+
+
 def opciones_delegar():
     """Para preguntar antes de delegar: por IA instalada, sus cuentas con el cupo que queda y sus modelos."""
     try:
@@ -1700,6 +2040,16 @@ def opciones_delegar():
     if extra and shutil.which("claude"):  # otras cuentas tuyas de Claude: cada una con su cupo
         out["claude"] = {"cuentas": [{"cuenta": n, **cupo("claude5" + s, "claude7" + s)} for s, _, n in extra],
                          "modelos": lista(m.get("claude") or []), "modelo_por_defecto": r.get("claude")}
+    oc = m.get("opencode") or []
+    if shutil.which("opencode") and oc:  # sin cupo: los gratis no tienen tope; los de pago cobran por uso
+        out["opencode"] = {
+            "cuentas": [{"cuenta": "opencode", "cupo": "sin tope de tokens en los modelos gratis"
+                         + (" (NVIDIA: ~40 peticiones por minuto)" if any(x["id"].startswith("nvidia/") for x in oc) else "")}],
+            "modelos": [{"id": x["id"], "consumo": x["consumo"], "uso": x["uso"]} for x in oc
+                        if not x["pago"] or CFG.get("opencode_pago")],
+            "modelo_por_defecto": modelo_opencode_elegido(""),
+            "nota": "solo lee y edita archivos en su copia (sin terminal ni web)"
+                    + ("" if CFG.get("opencode_pago") else "; los modelos de pago están apagados en /monitor setup")}
     return out
 
 
@@ -1737,8 +2087,8 @@ def reparto_set(clave, valor):
     elif clave == "alcance":
         if valor not in ("", "todas", "proyecto", "sesion", "ninguna"):
             return "alcance: todas, proyecto, sesion o ninguna"
-    elif valor and not re.fullmatch(r"[\w.\-]+", valor):
-        return "nombre de modelo no válido"
+    elif valor and not re.fullmatch(r"\w[\w.\-]*(?:/\w[\w.\-]*){1,2}" if clave == "opencode" else r"[\w.\-]+", valor):
+        return "nombre de modelo no válido" + (" (opencode: proveedor/modelo)" if clave == "opencode" else "")
     elif clave == "orquestador" and not puede_orquestar(valor):
         return "el orquestador debe ser Opus 5.5 o superior, Fable o Mythos"
     d = _leer_cfg_archivo()
@@ -1871,11 +2221,15 @@ def ctl(accion, mantener_datos=False, args=()):
                 except Exception:
                     est = None
                 cuenta_nom, cuenta_dir = cuenta_delegar(ia, cuenta_nom)
-                extra = {"estimado_pct": est["estimado_pct"], "alcanza": est.get("alcanza")} if est else None
+                if ia == "opencode":
+                    modelo = modelo_opencode_elegido(modelo)
+                    if revisar_opencode(modelo):
+                        raise trabajos.Error(revisar_opencode(modelo))
+                extra = {"estimado_pct": est.get("estimado_pct"), "alcanza": est.get("alcanza")} if est else None
                 t = trabajos.delegar(DATOS, ia, modelo, encargo, archivos.split("|"), proyecto, reparto(),
                                      cuenta_nom, cuenta_dir, extra)
                 r = {**info, "ok": True, "trabajo": trabajos.resumen(t)}
-                if est and est.get("alcanza") in ("no", "justo"):
+                if est and est.get("alcanza") in ("no", "justo") and est.get("estimado_pct"):
                     r["aviso_cupo"] = (f"Puede que no alcance el cupo: se estima {est['estimado_pct']}, queda "
                                        f"{est['queda_pct']}. Si responde «usage limit», delega lo que falte a otra cuenta.")
                 return r
@@ -1883,6 +2237,10 @@ def ctl(accion, mantener_datos=False, args=()):
                 tid, ia, modelo, cuenta_nom = (args + [""] * 4)[:4]
                 cargar_cfg()
                 cuenta_nom, cuenta_dir = cuenta_delegar(ia, cuenta_nom)
+                if ia == "opencode":
+                    modelo = modelo_opencode_elegido(modelo)
+                    if revisar_opencode(modelo):
+                        raise trabajos.Error(revisar_opencode(modelo))
                 t = trabajos.continuar(DATOS, tid, ia, modelo, reparto(), cuenta_nom, cuenta_dir)
                 return {**info, "ok": True, "trabajo": trabajos.resumen(t)}
             if accion == "trabajos":

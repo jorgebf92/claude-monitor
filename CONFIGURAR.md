@@ -14,7 +14,7 @@ Sigue estos pasos en orden. Habla en el idioma de la persona, con palabras senci
 
 ### Reglas
 
-- Nunca pidas, escribas ni repitas una contraseña, clave de API o token. Los inicios de sesión los hace la persona en su terminal o navegador; la clave de OpenRouter se escribe en las opciones del plugin (paso 6), nunca en el chat.
+- Nunca pidas, escribas ni repitas una contraseña, clave de API o token. Los inicios de sesión los hace la persona en su terminal o navegador; las claves de OpenRouter y de NVIDIA se escriben en las opciones del plugin (paso 6), nunca en el chat.
 - Antes de instalar algo, di qué es, para qué sirve y pide permiso.
 - No inventes comandos de instalación de otras herramientas: usa el campo `arreglo` que devuelve el diagnóstico o la página oficial de cada herramienta.
 - Si algo falla, lee el error, explica en qué paso falló y qué se puede hacer.
@@ -40,6 +40,7 @@ Pregunta, en una sola pregunta con opciones, qué servicios tiene o paga:
 - ChatGPT / Codex
 - Google AI (Gemini en Antigravity) y Google Colab
 - OpenRouter
+- NVIDIA (modelos gratis, con opencode)
 - Un servidor VPS al que entra por `ssh`
 - Varias cuentas de Claude o de ChatGPT
 
@@ -71,9 +72,11 @@ Con `PY WIDGET --ctl config-set <clave> <valor>`:
 | `openrouter_alerta_usd` | avisar si el saldo de OpenRouter baja de | `5` |
 | `intervalo_remoto_s` | cada cuántos segundos leer las cuotas (mínimo 15) | `60` |
 
-### 6. Clave de OpenRouter (solo si la usa)
+### 6. Claves de OpenRouter y de NVIDIA (solo si las usa)
 
 No la pidas en el chat. La clave se escribe en la pantalla de opciones que muestra Claude Code al instalar el plugin («Clave de OpenRouter»); se guarda cifrada y el recolector se reinicia solo con ella. Si la persona la dejó vacía al instalar, dile que abra `/plugin` en una terminal con Claude Code, elija **monitor** y busque la opción para configurarlo; si su versión no la ofrece, que desinstale y vuelva a instalar el plugin con la línea del README, y la escriba en esa pantalla.
+
+La de NVIDIA: si no tiene, ofrécela siempre: es gratis y da modelos sin tope de tokens. Se crea en build.nvidia.com/settings/api-keys (inicia sesión con una cuenta de NVIDIA). Para delegarle trabajo hace falta opencode: `npm i -g opencode-ai` (pide permiso antes de instalarlo). La forma más simple de guardar la clave: que la persona corra en su terminal `opencode auth login -p nvidia` y la pegue ahí. Sirve para opencode y el Monitor la lee de ahí sin reiniciar. También vale la opción del plugin «Clave de NVIDIA». Con la clave puesta, el diagnóstico muestra «NVIDIA · N modelos» y una vez al día el recolector prueba qué modelos responden. Sin opencode solo verá la fila, sin poder delegarle.
 
 ### 7. Otras cuentas de Claude y de ChatGPT
 
@@ -85,6 +88,7 @@ Si dice que no (o solo tiene una cuenta gratuita), no insistas y ofrécele lo qu
 
 - **Claude en Antigravity** (si tiene el plan de Google): son modelos de Claude (Sonnet, Opus) que gastan el cupo de Google, no el de su cuenta de Claude. Es lo más parecido a una segunda cuenta de Claude. Se le pide a Claude «mándalo a Claude de Antigravity».
 - **Codex** (si tiene ChatGPT) y **Gemini en Antigravity**: «mándalo a Codex», «mándalo a Gemini».
+- **NVIDIA con opencode** (gratis, paso 6): «mándalo a NVIDIA». Sin tope de tokens, pero rinden menos que Claude: para tareas acotadas.
 - Con el reparto activo (paso 8), Claude los usa solo cuando a su cuenta le quede poco, pidiendo permiso en cada envío.
 
 Si más adelante consigue otra cuenta de pago, le basta con escribir `/monitor cuenta <Nombre>`.
@@ -107,7 +111,7 @@ Quitar una cuenta: `/monitor cuenta quitar <Nombre>`, o `PY WIDGET --ctl cuenta-
 Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo planifica y revisa y manda el resto a sus otras IAs (también a las otras cuentas de Claude que vinculó en el paso 7), cada una gastando su propio cupo; cada envío pide permiso.
 
 1. `PY WIDGET --ctl modelos --refrescar` devuelve los modelos de cada servicio con su `consumo` (muy bajo … muy alto) y el `reparto` actual. Muestra los relevantes y pregunta si quiere cambiar alguno; los valores por defecto sirven.
-2. Para cambiar: `PY WIDGET --ctl reparto-set <clave> <valor>` con `orquestador` (Opus 5.5 o superior, Fable o Mythos), `umbral_pct` (por defecto 30), `codex`, `gemini`, `agy_claude`, `claude` (el modelo para sus otras cuentas de Claude), `subagente`.
+2. Para cambiar: `PY WIDGET --ctl reparto-set <clave> <valor>` con `orquestador` (Opus 5.5 o superior, Fable o Mythos), `umbral_pct` (por defecto 30), `codex`, `gemini`, `agy_claude`, `claude` (el modelo para sus otras cuentas de Claude), `opencode` (`proveedor/modelo`; vacío = el modelo gratis más rápido, NVIDIA primero), `subagente`. Los modelos de opencode que cobran por uso vienen apagados: se encienden con `PY WIDGET --ctl config-set opencode_pago true`, solo si la persona lo pide.
 3. Pregunta dónde lo quiere: en todas sus sesiones (recomendado), solo en un proyecto, o no. Dile que lo active con `/monitor reglas todas` o `/monitor reglas proyecto` (este último dentro del proyecto), o desde el panel. Si prefiere que lo hagas tú: `PY WIDGET --ctl reparto-set alcance todas`, o `reparto-set alcance proyecto` más `reparto-proyecto-add "<carpeta del proyecto>"`.
 
 ### 9. Terminar
@@ -128,6 +132,6 @@ Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo 
    | `/monitor cuentas` | Ver las cuentas extra y lo que les queda |
    | `/monitor cuenta quitar <Nombre>` | Desvincular una cuenta extra |
    | `/monitor:orquestar <tarea>` | Repartir una tarea grande entre sus IAs (también de noche, con `/loop`) |
-   | «mándalo a Codex / Gemini / Claude de Antigravity / mi cuenta <Nombre>» | Delegar un trabajo a esa IA con su propio cupo |
+   | «mándalo a Codex / Gemini / Claude de Antigravity / mi cuenta <Nombre> / NVIDIA» | Delegar un trabajo a esa IA con su propio cupo |
    | `claude plugin update monitor@claude-monitor` (en una terminal) | Actualizar el plugin a mano |
 6. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).

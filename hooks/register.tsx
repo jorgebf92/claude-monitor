@@ -110,7 +110,7 @@ async function refrescar($: EngineInterface) {
     iniciando = ahora
     await ctl($, 'datos-on')
   } else if (dato && !viejo && (dato.firma ?? '') !== firma && ahora - reiniciado > 60_000) {
-    reiniciado = ahora // la clave de OpenRouter cambió: relanzar el recolector con la nueva
+    reiniciado = ahora // la clave de OpenRouter o de NVIDIA cambió: relanzar el recolector con la nueva
     await ctl($, 'reiniciar')
   }
   if (dato) {
@@ -182,6 +182,11 @@ function otrasCuentasClaude() {
   return filas.filter(f => f.clave.startsWith('claude5@') && typeof f.pct === 'number').map(f => f.clave.slice('claude5@'.length))
 }
 
+/** La fila de NVIDIA está en el panel (hay clave en las opciones del plugin). */
+function hayNvidia() {
+  return ultimo?.secciones.some(s => s.filas.some(f => f.clave === 'nv')) ?? false
+}
+
 /** Cuánto le queda a una fila de cuota (pct = % restante), o null si no hay dato. */
 function queda(clave: string) {
   const f = ultimo?.secciones.flatMap(s => s.filas).find(x => x.clave === clave)
@@ -191,6 +196,10 @@ function queda(clave: string) {
 /** « · gastó 1,2 % sem (est. 0,8)»: lo que gastó un trabajo de su cupo semanal, frente a lo estimado. */
 function cupoTrabajo(t: TrabajoBreve) {
   const f = (n: number) => n.toLocaleString('es', { maximumFractionDigits: 1 })
+  if (typeof t.tokens === 'number') {
+    const k = t.tokens >= 1e6 ? `${f(t.tokens / 1e6)} M` : `${f(t.tokens / 1e3)} k`
+    return ` · ${k} tokens${t.costo_usd ? ` · $${f(t.costo_usd)}` : ''}`
+  }
   const gasto = t.gasto_pct?.semana
   const est = t.estimado_pct?.semana?.probable
   if (typeof gasto === 'number') return ` · gastó ${f(gasto)} % sem${typeof est === 'number' ? ` (est. ${f(est)})` : ''}`
@@ -238,6 +247,8 @@ function reglas(aqui: boolean) {
     queda('gemini5') !== null && `Gemini en Antigravity (${r.gemini}): delegar con ia "gemini".`,
     queda('agy3p5') !== null && `Claude en Antigravity (${r.agy_claude}, cupo de Google, no el tuyo): delegar con ia "agy_claude".`,
     ...otrasCuentasClaude().map(n => `Tu otra cuenta de Claude «${n}» (${r.claude}, su propio cupo, no el de esta sesión; solo lee y edita, no corre comandos): delegar con ia "claude" y cuenta "${n}".`),
+    ultimo?.opencode === true &&
+      `opencode (${r.opencode || 'el primer modelo gratis, NVIDIA primero'}; los modelos gratis no tienen tope de tokens${hayNvidia() ? ' y NVIDIA permite unas 40 peticiones por minuto' : ''}; solo lee y edita, no corre comandos; rinde menos que los anteriores: dale tareas acotadas y revisa bien): delegar con ia "opencode" y modelo "proveedor/modelo" de opciones_delegar.`,
   ].filter((x): x is string => typeof x === 'string')
   const cuotas = `${rutas.datos}/cuotas.json`.replace(/\\/g, '/')
   const codex = `codex exec --skip-git-repo-check -s workspace-write${r.codex ? ` -m ${r.codex}` : ''} "<encargo>"`
@@ -272,12 +283,12 @@ const HERRAMIENTAS = [
   {
     name: 'delegar',
     description:
-      'Delega una tarea a otra IA (Codex, Gemini, Claude de Antigravity u otra cuenta tuya de Claude) en una copia aislada del proyecto: un worktree de git con rama propia, o una copia de la carpeta si no usa git. Reserva los archivos que va a tocar: si otro trabajo ya reservó alguno, se rechaza. Corre en segundo plano y gasta el cupo de esa cuenta, no el tuyo. Revisa el resultado con trabajos y trabajo_diff, y luego aplicar_trabajo o descartar_trabajo.',
+      'Delega una tarea a otra IA (Codex, Gemini, Claude de Antigravity, otra cuenta tuya de Claude u opencode con modelos gratis de NVIDIA y otros) en una copia aislada del proyecto: un worktree de git con rama propia, o una copia de la carpeta si no usa git. Reserva los archivos que va a tocar: si otro trabajo ya reservó alguno, se rechaza. Corre en segundo plano y gasta el cupo de esa cuenta, no el tuyo. Revisa el resultado con trabajos y trabajo_diff, y luego aplicar_trabajo o descartar_trabajo.',
     whenToUse: 'Para mandar código, investigación o redacción larga a otra IA; varias en paralelo solo si sus archivos no se cruzan.',
     inputSchema: {
       type: 'object',
       properties: {
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'], description: 'codex, gemini (Antigravity), agy_claude (Claude en Antigravity) o claude (otra cuenta tuya de Claude: solo lee y edita, no corre comandos)' },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude', 'opencode'], description: 'codex, gemini (Antigravity), agy_claude (Claude en Antigravity), claude (otra cuenta tuya de Claude) u opencode (modelo proveedor/modelo, p. ej. nvidia/qwen/qwen4-35b-a3b; sin tope de tokens en los gratis). claude y opencode solo leen y editan, no corren comandos' },
         encargo: { type: 'string', description: 'Qué hacer, con todo el contexto: el agente no ve esta conversación.' },
         archivos: {
           type: 'array',
@@ -300,7 +311,7 @@ const HERRAMIENTAS = [
     inputSchema: {
       type: 'object',
       properties: {
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'] },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude', 'opencode'] },
         encargo: { type: 'string', description: 'El encargo que vas a mandar (su tamaño cuenta).' },
         archivos: { type: 'array', items: { type: 'string' }, description: 'Los archivos o carpetas que reservará, en orden de prioridad.' },
         proyecto: { type: 'string', description: 'Ruta absoluta de la carpeta del proyecto.' },
@@ -353,7 +364,7 @@ const HERRAMIENTAS = [
       type: 'object',
       properties: {
         id: { type: 'string' },
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'] },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude', 'opencode'] },
         modelo: { type: 'string', description: 'Vacío: el elegido en /monitor setup.' },
         cuenta: { type: 'string', description: 'Codex o claude. Vacío: la principal de Codex; en claude, la única cuenta extra si hay una.' },
       },
@@ -517,9 +528,17 @@ async function abrirSetup($: EngineInterface) {
 
 export const register: Register = (on, options) => {
   const clave = typeof options.openrouter_key === 'string' ? options.openrouter_key.trim() : ''
+  const claveNv = typeof options.nvidia_key === 'string' ? options.nvidia_key.trim() : ''
+  // Firma de las claves (sin exponerlas): si cambian, se relanza el recolector con las nuevas.
+  firma = clave || claveNv ? huella(`${clave}|${claveNv}`) : ''
   // UTF-8 siempre: en Windows Python escribiría en cp1252 y los acentos llegarían rotos.
-  entorno = { PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1', ...(clave ? { MONITOR_OPENROUTER_KEY: clave, MONITOR_FIRMA: huella(clave) } : {}) }
-  firma = huella(clave)
+  entorno = {
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONUTF8: '1',
+    ...(clave ? { MONITOR_OPENROUTER_KEY: clave } : {}),
+    ...(claveNv ? { MONITOR_NVIDIA_KEY: claveNv } : {}),
+    ...(firma ? { MONITOR_FIRMA: firma } : {}),
+  }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -740,6 +759,7 @@ export const register: Register = (on, options) => {
           const v = /-(\d+)-(\d+)$/.exec(m.id) // solo 5.5 en adelante
           return v !== null && (Number(v[1]) > 5 || (Number(v[1]) === 5 && Number(v[2]) >= 5))
         })
+      const pagoOpencode = d?.valores.opencode_pago === true
       const seccionModelos = (
         <Box key="modelos" flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text weight="semibold">Modelos y reparto</Text>
@@ -760,6 +780,22 @@ export const register: Register = (on, options) => {
               {elegir('gemini', 'Gemini en Antigravity', cat.modelos.agy.filter(m => m.id.startsWith('gemini-4-')))}
               {elegir('agy_claude', 'Claude en Antigravity (cupo de Google)', cat.modelos.agy.filter(m => m.id.startsWith('claude-')))}
               {elegir('claude', 'Tus otras cuentas de Claude (cupo de cada una)', ultimaVersion(cat.modelos.claude))}
+              {(cat.modelos.opencode ?? []).length > 0 &&
+                elegir('opencode', 'opencode (NVIDIA y otros; los gratis no tienen tope de tokens)',
+                  (cat.modelos.opencode ?? []).filter(m => !m.pago || pagoOpencode),
+                  [{ value: '', label: 'El primero gratis (NVIDIA primero)' }])}
+              {(cat.modelos.opencode ?? []).some(m => m.pago) && (
+                <Select
+                  key="opencode-pago"
+                  label="Modelos de pago en opencode (cobran por uso con tu clave de API, aparte de tus planes)"
+                  value={pagoOpencode ? 'true' : 'false'}
+                  options={[
+                    { value: 'false', label: 'No: solo los gratis (recomendado)' },
+                    { value: 'true', label: 'Sí: permitir también los de pago' },
+                  ]}
+                  onSelect={v => void accion($, 'config-set', ['opencode_pago', v], 'Guardado: modelos de pago en opencode').then(() => revisar($))}
+                />
+              )}
               {elegir('subagente', 'Subagente Claude (gasta tu cupo)', ultimaVersion(cat.modelos.claude).filter(m => !m.orquestador))}
               {cat.modelos.avisos.map(a => (
                 <Text key={`av-${a}`} color="warning" size="caption">
@@ -821,7 +857,7 @@ export const register: Register = (on, options) => {
             {campo('colab_unidades_mes', 'Unidades de Colab al mes', '200 con Google AI Pro')}
             {campo('openrouter_alerta_usd', 'Avisar si OpenRouter baja de (USD)', '5')}
             <Text dimColor size="caption">
-              La clave de OpenRouter va en las opciones del plugin (se guarda cifrada), no aquí.
+              Las claves de OpenRouter y de NVIDIA van en las opciones del plugin (se guardan cifradas), no aquí.
             </Text>
           </Box>
           {seccionModelos}

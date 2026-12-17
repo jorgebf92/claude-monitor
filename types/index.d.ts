@@ -28,6 +28,8 @@ export type Estado = {
   secciones: Seccion[]
   /** Trabajos delegados en curso o de la última hora (collector/trabajos.py). */
   trabajos?: TrabajoBreve[]
+  /** opencode está instalado (se le puede delegar). */
+  opencode?: boolean
 }
 
 export type TrabajoBreve = {
@@ -45,6 +47,9 @@ export type TrabajoBreve = {
   gasto_pct?: { '5h'?: number; semana?: number } | null
   /** Lo que se estimó al delegarlo. */
   estimado_pct?: { '5h'?: { probable: number; alto: number }; semana?: { probable: number; alto: number } } | null
+  /** opencode: tokens que gastó y lo que costó en USD (0 en los modelos gratis). */
+  tokens?: number | null
+  costo_usd?: number | null
 }
 
 /** Un punto del diagnóstico (`widget.pyw --ctl diagnostico`). ok null: opcional, sin configurar. */
@@ -62,7 +67,7 @@ export type Cuenta = { nombre: string; dir: string }
 
 export type Diagnostico = {
   diagnostico: Chequeo[]
-  valores: Record<string, string | number>
+  valores: Record<string, string | number | boolean>
   cuentas: { claude: Cuenta[]; codex: Cuenta[] }
 }
 
@@ -70,10 +75,12 @@ export type Diagnostico = {
 export type Modelo = {
   id: string
   nombre: string
-  consumo: 'muy bajo' | 'bajo' | 'medio' | 'alto' | 'muy alto' | 'sin dato'
+  consumo: 'muy bajo' | 'bajo' | 'medio' | 'alto' | 'muy alto' | 'sin dato' | 'gratis'
   precio: [number, number] | null
   uso: string
   orquestador: boolean
+  /** opencode: cobra por uso con una clave de API (no sale de ningún plan). */
+  pago?: boolean
 }
 
 export type Reparto = {
@@ -85,6 +92,8 @@ export type Reparto = {
   agy_claude: string
   /** Modelo para delegar a tus otras cuentas de Claude (ia «claude»). */
   claude: string
+  /** Modelo de opencode (proveedor/modelo); vacío: el primero gratis, NVIDIA primero. */
+  opencode?: string
   /**
    * Dónde se aplican las reglas: '' sin elegir todavía; 'proyecto': solo en las carpetas de `proyectos`;
    * 'sesion': solo en las sesiones donde se activan con /monitor reglas sesion.
@@ -94,7 +103,7 @@ export type Reparto = {
 }
 
 export type Catalogo = {
-  modelos: { epoch: number; avisos: string[]; claude: Modelo[]; codex: Modelo[]; agy: Modelo[] }
+  modelos: { epoch: number; avisos: string[]; claude: Modelo[]; codex: Modelo[]; agy: Modelo[]; opencode?: Modelo[] }
   reparto: Reparto
 }
 

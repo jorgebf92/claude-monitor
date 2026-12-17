@@ -17,11 +17,14 @@ IGNORAR_COPIA = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".
                                        ".next", "*.pyc")
 MAX_COPIA = 300 * 1024 * 1024  # proyecto sin git más grande que esto: no se copia
 ACTIVOS = ("corriendo", "terminado", "sin_cupo")  # estados que mantienen la reserva (y la copia)
-MEDIDAS = ("mequiv", "cupo_antes", "cupo_despues", "consumo", "consumo_error")  # lo que anota _medir
+MEDIDAS = ("mequiv", "cupo_antes", "cupo_despues", "consumo", "consumo_error", "tokens", "costo_usd")  # lo que anota _medir
 IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)",
-       "claude": "Claude (otra cuenta)"}
+       "claude": "Claude (otra cuenta)", "opencode": "opencode"}
 # Herramientas de `claude -p` en un trabajo: leer y editar en su copia, sin terminal (no hay sandbox en Windows)
 CLAUDE_HERRAMIENTAS = "Read,Edit,Write,Glob,Grep"
+# opencode en un trabajo: sin terminal, sin web y sin salir de su copia (no hay sandbox en Windows)
+OPENCODE_PERMISOS = {"bash": "deny", "webfetch": "deny", "websearch": "deny", "external_directory": "deny"}
+NOMBRES_IA = "codex, gemini, agy_claude, claude u opencode"
 
 
 class Error(Exception):
@@ -125,6 +128,12 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
         # El encargo va por stdin: así no pasa por la línea de comandos de cmd (codex es un .cmd en Windows).
         cmd = [exe, "exec", "--skip-git-repo-check", "-s", "workspace-write", "-C", carpeta, "-o", ultimo]
         return (cmd + (["-m", modelo] if modelo else []) + ["-"]), encargo
+    if ia == "opencode":
+        exe = shutil.which("opencode")
+        if not exe:
+            raise Error("opencode no está instalado (npm i -g opencode-ai)")
+        # --pure: sin los plugins de la persona; el encargo va por stdin; json: tokens, costo y respuesta
+        return [exe, "run", "--pure", "--format", "json", "--dir", carpeta, "-m", modelo], encargo
     if ia == "claude":
         exe = shutil.which("claude")
         if not exe:
@@ -142,20 +151,46 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
             "--output-format", "json"], None
 
 
+def _validar_modelo(ia, modelo):
+    # opencode: proveedor/modelo (los de NVIDIA llevan otra barra: nvidia/qwen/qwen4-35b-a3b)
+    patron = r"\w[\w.\-]*(?:/\w[\w.\-]*){1,2}" if ia == "opencode" else r"[\w.\-]+"
+    if modelo and not re.fullmatch(patron, modelo):
+        raise Error("nombre de modelo no válido" + (" (opencode: proveedor/modelo)" if ia == "opencode" else ""))
+
+
+def modelos_nvidia_extra(datos):
+    """Modelos de NVIDIA que responden con tu clave y no están en el catálogo de opencode (los anota el recolector)."""
+    try:
+        return json.load(open(os.path.join(datos, "nvidia.json"), encoding="utf-8")).get("extra_opencode") or []
+    except Exception:
+        return []
+
+
+def entorno_opencode(env, modelos_extra=None):
+    """Variables para correr opencode en un trabajo: permisos cerrados, la clave de NVIDIA del plugin y los
+    modelos de NVIDIA que funcionan pero opencode aún no conoce."""
+    conf = {"permission": OPENCODE_PERMISOS}
+    if modelos_extra:
+        conf["provider"] = {"nvidia": {"models": {m: {"name": m, "tool_call": True} for m in modelos_extra}}}
+    env["OPENCODE_CONFIG_CONTENT"] = json.dumps(conf)
+    if env.get("MONITOR_NVIDIA_KEY"):
+        env["NVIDIA_API_KEY"] = env["MONITOR_NVIDIA_KEY"]
+    return env
+
+
 def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", cuenta_dir="", extra=None):
     """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano.
     cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME) o de Claude (en CLAUDE_CONFIG_DIR);
     vacío = la principal (Claude no tiene principal: es la que orquesta).
     extra: datos que se guardan con el trabajo (la estimación de cupo)."""
     if ia not in IAS:
-        raise Error("ia: codex, gemini, agy_claude o claude")
+        raise Error("ia: " + NOMBRES_IA)
     if ia == "claude" and not cuenta_dir:
         raise Error("Claude solo se delega a una cuenta extra (la principal es la que ya está trabajando)")
     modelo = (modelo or reparto.get(ia) or "").strip()
     if ia != "codex" and not modelo:
         raise Error("falta el modelo")
-    if modelo and not re.fullmatch(r"[\w.\-]+", modelo):
-        raise Error("nombre de modelo no válido")
+    _validar_modelo(ia, modelo)
     proyecto = os.path.normpath(os.path.abspath(os.path.expanduser(proyecto)))
     if not os.path.isdir(proyecto):
         raise Error(f"no existe la carpeta del proyecto: {proyecto}")
@@ -247,6 +282,8 @@ def guardian(datos, tid):
             env = {k: v for k, v in env.items() if not k.startswith(("CLAUDE_CODE_", "CLAUDECODE", "ANTHROPIC_"))}
             env["CLAUDE_CONFIG_DIR"] = t["cuenta_dir"]
             t["cupo_antes"] = cupo.claude_usage(t["cuenta_dir"])
+        elif t["ia"] == "opencode":
+            env = entorno_opencode(env, modelos_nvidia_extra(datos))
         elif t.get("cuenta_dir"):  # cuenta extra de Codex
             env["CODEX_HOME"] = t["cuenta_dir"]
         if t["ia"] in cupo.AGY_GRUPO:  # para medir cuánto bajó el cupo
@@ -270,7 +307,16 @@ def guardian(datos, tid):
         r = cupo.salida_claude(log) if t["ia"] == "claude" else None
         if r and r[2] and t["estado"] == "terminado":  # claude -p puede salir con 0 y un error en el json
             t.update(estado="fallido", nota=("el agente terminó con error: " + r[1])[:300])
-        if cupo.corte_por_cupo(log, codigo):
+        o = cupo.salida_opencode(log) if t["ia"] == "opencode" else None
+        if o and o["error"]:
+            t.update(estado="fallido", nota=("el agente terminó con error: " + o["error"])[:300])
+        if o and o["status"] in (429, 503):
+            # Límite por minuto o servidor saturado: no es falta de cupo, pero lo hecho sigue en la copia y
+            # se puede continuar (con el mismo modelo en un rato, u otro)
+            t.update(estado="sin_cupo", corte_por_cupo=True,
+                     nota=("el proveedor está saturado (503)" if o["status"] == 503 else "límite de peticiones por minuto (429)")
+                     + ": continúalo con continuar_trabajo, con el mismo modelo en unos minutos o con otro")
+        elif cupo.corte_por_cupo(log, codigo):
             # Se quedó sin cupo: lo que alcanzó a hacer sigue en la copia y otra cuenta puede terminarlo
             t.update(estado="sin_cupo", corte_por_cupo=True,
                      nota="se cortó por falta de cupo: continúalo con continuar_trabajo en otra cuenta")
@@ -295,6 +341,13 @@ def _carpeta_codex(t):
 
 def _medir(datos, t, jdir, ultimo):
     """Anota lo que gastó: tokens exactos y % de cada ventana de la cuenta."""
+    if t["ia"] == "opencode":  # sin cupo que medir: tokens y lo que costó (0 en los modelos gratis)
+        o = cupo.salida_opencode(open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read())
+        if o:
+            t.update(tokens=o["tokens"], costo_usd=o["costo_usd"])
+            if o["respuesta"]:
+                open(ultimo, "w", encoding="utf-8").write(o["respuesta"])
+        return
     if t["ia"] == "codex":
         t["mequiv"] = cupo.tokens_codex(_carpeta_codex(t), t["carpeta"], cupo.inicio(t))
     elif t["ia"] == "claude":
@@ -327,14 +380,13 @@ def continuar(datos, tid, ia, modelo, reparto, cuenta="", cuenta_dir=""):
     if not os.path.isdir(t.get("copia") or ""):
         raise Error("ya no hay copia de este trabajo")
     if ia not in IAS:
-        raise Error("ia: codex, gemini, agy_claude o claude")
+        raise Error("ia: " + NOMBRES_IA)
     if ia == "claude" and not cuenta_dir:
         raise Error("Claude solo se delega a una cuenta extra (la principal es la que ya está trabajando)")
     modelo = (modelo or reparto.get(ia) or "").strip()
     if ia != "codex" and not modelo:
         raise Error("falta el modelo")
-    if modelo and not re.fullmatch(r"[\w.\-]+", modelo):
-        raise Error("nombre de modelo no válido")
+    _validar_modelo(ia, modelo)
     jdir = os.path.join(_dir(datos), tid)
     n = len(t.get("intentos") or []) + 1
     previo = {k: t.get(k) for k in ("ia", "modelo", "cuenta", "estado", "nota", "consumo", "inicio_intento", "fin")}
@@ -397,6 +449,8 @@ def resumen(t):
         r["gasto_pct"] = t["consumo"]["pct"]  # lo que gastó de verdad (5h, semana)
     if t.get("estimado_pct"):
         r["estimado_pct"] = t["estimado_pct"]  # lo que se estimó al delegar
+    if t.get("tokens") is not None:  # opencode: tokens y costo en USD (0 en los modelos gratis)
+        r["tokens"], r["costo_usd"] = t["tokens"], t.get("costo_usd", 0)
     if t["estado"] in ACTIVOS and os.path.isdir(t.get("copia") or ""):
         cambios = _cambios(t)
         r["cambios"] = [f"{e} {p}" for e, p in cambios]
@@ -485,11 +539,29 @@ def aplicar(datos, tid, forzar=False):
                                              "estimado_pct": t.get("estimado_pct")}
 
 
+def _borrar(carpeta):
+    """rmtree que también borra los archivos de solo lectura (los objetos de .git en Windows)."""
+    import stat
+
+    def quitar_lectura(fn, ruta, *_):
+        try:
+            os.chmod(ruta, stat.S_IWRITE)
+            fn(ruta)
+        except Exception:
+            pass
+
+    if os.path.isdir(carpeta):
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(carpeta, onexc=quitar_lectura)
+        else:
+            shutil.rmtree(carpeta, onerror=quitar_lectura)
+
+
 def _cerrar(datos, t, nuevo):
     if t.get("modo") == "worktree":
         _git(["worktree", "remove", "--force", t["copia"]], t["raiz"], check=False)
         _git(["branch", "-D", t["rama"]], t["raiz"], check=False)
-    shutil.rmtree(os.path.join(_dir(datos), t["id"], "copia"), ignore_errors=True)
+    _borrar(os.path.join(_dir(datos), t["id"], "copia"))
     t.update(estado=nuevo, fin=t.get("fin") or time.time())
     _guardar(datos, t)
 

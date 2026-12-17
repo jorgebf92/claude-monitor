@@ -1,6 +1,6 @@
 {
   "name": "monitor",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Panel Monitor (PC, cuotas de IA y VPS) junto al chat, /monitor para abrirlo, /monitor setup para configurarlo y /widget para el widget flotante",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -8,6 +8,12 @@
       "type": "string",
       "title": "Clave de OpenRouter",
       "description": "Opcional. Para ver tu saldo de OpenRouter. Se guarda cifrada y solo la usa el recolector local.",
+      "sensitive": true
+    },
+    "nvidia_key": {
+      "type": "string",
+      "title": "Clave de NVIDIA",
+      "description": "Opcional. Para ver qué modelos gratis de NVIDIA (build.nvidia.com) responden con tu clave y delegarles trabajo con opencode. Se guarda cifrada y solo la usa el recolector local.",
       "sensitive": true
     }
   },

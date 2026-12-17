@@ -145,6 +145,39 @@ def salida_agy(texto):
     return None
 
 
+def salida_opencode(texto):
+    """De la salida `opencode run --format json` (un evento por línea): {tokens, costo_usd, respuesta, error}.
+    None si no hay ningún evento. Los tokens suman entrada, salida, razonamiento y caché de cada paso."""
+    tokens, costo, textos, error, status, hay = 0, 0.0, [], "", None, False
+    for ln in texto.splitlines():
+        ln = ln.strip()
+        if not ln.startswith("{"):
+            continue
+        try:
+            e = json.loads(ln)
+        except Exception:
+            continue
+        hay = True
+        p = e.get("part") or {}
+        if e.get("type") == "step_finish":
+            t = p.get("tokens") or {}
+            c = t.get("cache") or {}
+            tokens += sum(int(t.get(k) or 0) for k in ("input", "output", "reasoning"))
+            tokens += int(c.get("read") or 0) + int(c.get("write") or 0)
+            costo += float(p.get("cost") or 0)
+        elif e.get("type") == "text" and p.get("text"):
+            textos.append(p["text"])
+        elif e.get("type") == "error":
+            err = e.get("error") or {}
+            d = err.get("data") or {}
+            error = str(d.get("message") or err.get("name") or err)[:300]
+            status = d.get("statusCode")
+    if not hay:
+        return None
+    return {"tokens": tokens, "costo_usd": round(costo, 4), "respuesta": "\n\n".join(textos), "error": error,
+            "status": status}
+
+
 def salida_claude(texto):
     """De la salida json de `claude -p --output-format json`: (Mequiv, respuesta, es_error). None si no se entiende.
     Suma todos los modelos que usó (también los baratos de tareas internas)."""
@@ -203,7 +236,8 @@ def _agy_usage_una(exe):
 
 
 _CORTE = re.compile(r"usage limit|rate[ _-]?limit|quota|resource[ _-]?exhausted|limit reached|"
-                    r"out of credits|insufficient credits|try again (?:at|in) |hit your (?:\w+ )?limit", re.I)
+                    r"out of credits|insufficient credits|try again (?:at|in) |hit your (?:\w+ )?limit|too many requests|"
+                    r"statusCode\W+429\b|status\W+429\b", re.I)
 
 
 def corte_por_cupo(texto, codigo):
