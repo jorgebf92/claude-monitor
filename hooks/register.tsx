@@ -377,6 +377,37 @@ const HERRAMIENTAS = [
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
     isDestructive: true,
   },
+  {
+    name: 'hablar',
+    description:
+      'Convierte texto en voz con NVIDIA Magpie TTS (gratis, con la clave de NVIDIA del usuario) y guarda un WAV mono de 44,1 kHz. Voces en español (es-US): Diego, Isabela, Sofia, Mia, Aria, Louise, Ray, Jason, Leo, Pascal; Diego e Isabela con emoción (Diego.Happy, Isabela.Calm, .Neutral, .Angry, .Sad). Otros idiomas: en-US, fr-FR, de-DE, it-IT, pt-BR, zh-CN, ja-JP, ko-KR, hi-IN, vi-VN, ar-XA. Necesita el paquete nvidia-riva-client.',
+    whenToUse: 'Para locuciones, avisos hablados o la voz de un video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        texto: { type: 'string', description: 'Lo que debe decir.' },
+        voz: { type: 'string', description: 'Vacío: Diego. Ej.: Isabela, Diego.Happy, Sofia.' },
+        idioma: { type: 'string', description: 'Código de idioma. Vacío: es-US.' },
+        salida: { type: 'string', description: 'Ruta absoluta del .wav. Vacío: carpeta multimedia de los datos del Monitor.' },
+      },
+      required: ['texto'],
+    },
+  },
+  {
+    name: 'transcribir',
+    description:
+      'Pasa a texto un audio o el audio de un video con NVIDIA Nemotron 3 Nano Omni (gratis, con la clave de NVIDIA del usuario). Lee .wav y .mp3 directo; otros formatos (mp4, m4a, ogg…) necesitan ffmpeg. Hasta unos 20 MB de audio por llamada.',
+    whenToUse: 'Para transcribir notas de voz, reuniones o revisar qué se dice en un video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        archivo: { type: 'string', description: 'Ruta absoluta del audio o video.' },
+        indicacion: { type: 'string', description: 'Opcional: algo más que pedir (p. ej. «marca quién habla»).' },
+      },
+      required: ['archivo'],
+    },
+    isReadOnly: true,
+  },
 ] as const
 
 /** Atiende una llamada a una de las herramientas de trabajos. */
@@ -402,6 +433,10 @@ async function atenderHerramienta($: EngineInterface, nombre: string, i: Record<
     r = await ctl($, 'trabajo-continuar', [id, texto(i.ia), texto(i.modelo), texto(i.cuenta)], 60_000)
   } else if (nombre === 'descartar_trabajo') {
     r = await ctl($, 'trabajo-descartar', [id], 60_000)
+  } else if (nombre === 'hablar') {
+    r = await ctl($, 'voz', [texto(i.texto), texto(i.voz), texto(i.idioma), texto(i.salida)], 120_000)
+  } else if (nombre === 'transcribir') {
+    r = await ctl($, 'transcribir', [texto(i.archivo), texto(i.indicacion)], 600_000) // tope de $.process.run: 10 min
   }
   if (!r) return { deny: 'No encontré Python para correr el recolector del Monitor.' }
   if (r.ok !== true) return { deny: r.error ?? 'falló sin decir por qué' }

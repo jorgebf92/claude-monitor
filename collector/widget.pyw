@@ -1551,6 +1551,12 @@ def diagnostico():
          "" if nv_key and nv_txt != "clave rechazada" else
          "crea una clave en build.nvidia.com/settings/api-keys y guárdala en una terminal con: opencode auth login -p nvidia "
          "(o en la opción del plugin «Clave de NVIDIA»)")
+    import multimedia
+    riva = multimedia.python_voz() is not None
+    item("riva", "IA", "Voz con NVIDIA (Magpie TTS)", True if riva else None,
+         "herramienta hablar lista" + ("" if nv_key else " (falta la clave de NVIDIA)") if riva
+         else "sin instalar (solo para la herramienta hablar)",
+         "" if riva else f"botón Instalar: crea {multimedia.ENTORNO} e instala nvidia-riva-client", not riva)
     oc = shutil.which("opencode")
     item("opencode", "IA", "opencode (delegar a NVIDIA y otros)", True if oc else None,
          "instalado: elige su modelo abajo, en el reparto" if oc else "opencode no instalado",
@@ -1569,6 +1575,9 @@ def instalar(id_):
     """Instala lo que el diagnóstico marca como instalable. Devuelve (ok, salida resumida)."""
     if id_ in ("psutil", "Pillow"):
         cmds = [_pip(id_)]
+    elif id_ == "riva":
+        import multimedia
+        cmds = multimedia.comandos_instalar()
     elif id_ == "colab":
         py = os.path.join(COLAB_DIR, "Scripts" if WIN else "bin", "python.exe" if WIN else "python")
         cmds = ([] if os.path.exists(py) else [[sys.executable, "-m", "venv", COLAB_DIR]]) + \
@@ -2222,6 +2231,21 @@ def ctl(accion, mantener_datos=False, args=()):
     elif accion == "opciones-delegar":
         cargar_cfg()
         return {**info, "ok": True, "opciones": opciones_delegar()}
+    elif accion in ("voz", "voces", "transcribir"):  # voz: texto voz idioma salida | transcribir: archivo indicacion
+        import multimedia
+        cargar_cfg()
+        clave = CFG.get("nvidia_api_key", "")
+        try:
+            if accion == "voces":
+                return {**info, "ok": True, "voces": multimedia.voces(clave)}
+            if accion == "voz":
+                texto, voz, idioma, salida = (args + [""] * 4)[:4]
+                return {**info, "ok": True, **multimedia.hablar(clave, texto, voz, idioma, salida,
+                                                                os.path.join(DATOS, "multimedia"))}
+            archivo, indicacion = (args + ["", ""])[:2]
+            return {**info, "ok": True, **multimedia.transcribir(clave, archivo, indicacion)}
+        except multimedia.Error as e:
+            return {**info, "ok": False, "error": str(e)}
     elif accion.startswith("trabajo") or accion == "_guardian":
         import trabajos
         try:

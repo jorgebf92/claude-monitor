@@ -89,6 +89,17 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 | `aplicar_trabajo` | Lleva los cambios a tu proyecto, uno por uno |
 | `descartar_trabajo` | Detiene un trabajo y borra su copia |
 
+### Voz y transcripción gratis (NVIDIA)
+
+Con la clave de NVIDIA, Claude tiene además dos herramientas que no gastan cupo de ninguna IA de pago:
+
+| Herramienta | Para qué |
+|---|---|
+| `hablar` | Convierte texto en voz (WAV) con NVIDIA Magpie TTS. En español: Diego, Isabela, Sofia, Mia y otras; Diego e Isabela con emoción (`Diego.Happy`, `Isabela.Calm`…). También inglés, francés, alemán, italiano, portugués, chino, japonés, coreano, hindi, vietnamita y árabe. Guarda en `~/monitor-widget/multimedia/` si no le das ruta |
+| `transcribir` | Pasa a texto un audio o el audio de un video con NVIDIA Nemotron Omni. `.wav` y `.mp3` directo; mp4, m4a, ogg y otros con `ffmpeg` instalado. Hasta unos 20 MB de audio por llamada |
+
+`hablar` necesita el paquete `nvidia-riva-client`. En `/monitor setup`, el botón **Instalar** de «Voz con NVIDIA» lo instala en un entorno aparte (`~/tools/riva-tts`), para no tocar los paquetes de tu Python. Pídelo así: «léeme esto en voz alta con Isabela» o «transcribe esta nota de voz».
+
 Al reservar, incluye también los archivos auxiliares que la tarea necesite (`__init__.py`, configuración): el agente respeta la reserva y no crea nada fuera de ella.
 
 El plugin trae además dos skills, que se instalan con él:
