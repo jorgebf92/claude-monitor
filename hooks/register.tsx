@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { Color, EngineInterface, Register } from 'claude-code'
+import type { Color, EngineInterface, Register, Timer } from 'claude-code'
 
 import type { Catalogo, Chequeo, Diagnostico, Estado, Fila, Modelo, Reparto, TrabajoBreve } from '../types'
 
@@ -60,6 +60,7 @@ let ultimo: Estado | null = null // último estado leído (para las reglas de re
 let reparto: Reparto | null = null // modelos elegidos por el usuario (config.json → reparto)
 let modeloSesion = '' // modelo con que corre esta sesión (lo informa prompt.compose)
 let raizSesion = '' // carpeta del proyecto de esta sesión (alcance «proyecto»)
+let esperaCuenta: Timer | null = null // /monitor cuenta: espera a que la persona inicie sesión en la otra cuenta
 
 /** Huella corta (djb2) de un texto: sirve para comparar sin exponer la clave. */
 function huella(texto: string) {
@@ -426,6 +427,69 @@ async function quitarProyecto($: EngineInterface, carpeta: string) {
   await cargarCatalogo($)
 }
 
+/**
+ * /monitor cuenta <Nombre>: abre una terminal con `claude` en la carpeta de esa cuenta para que la persona inicie
+ * sesión, y la vincula sola en cuanto hay sesión. /monitor cuenta quitar <Nombre>. /monitor cuentas: la lista.
+ */
+async function comandoCuenta($: EngineInterface, args: string[]) {
+  const [primero = '', segundo = ''] = args
+  if (primero.toLowerCase() === 'quitar') {
+    if (!segundo) return 'Di cuál: /monitor cuenta quitar <Nombre>'
+    const r = (await ctl($, 'cuenta-del', ['claude', segundo])) as (Ctl & { ok?: boolean }) | null
+    if (!r) return 'No encontré Python.'
+    if (r.error) return `No se pudo: ${r.error}`
+    await ctl($, 'actualizar')
+    return `Cuenta ${segundo} desvinculada del Monitor. Su carpeta y su sesión siguen ahí; para borrarlas, borra la carpeta ~/.claude-${segundo.toLowerCase()}.`
+  }
+  if (!primero) return 'Uso: /monitor cuenta <Nombre> (ej.: /monitor cuenta Trabajo) vincula otra cuenta de Claude; /monitor cuenta quitar <Nombre>; /monitor cuentas las lista.'
+  const r = (await ctl($, 'cuenta-preparar', [primero], 60_000)) as
+    | (Ctl & { nombre?: string; carpeta?: string; comando?: string; abierta?: boolean; vinculada?: boolean })
+    | null
+  if (!r) return 'No encontré Python (probé python, python3 y py).'
+  if (r.error) return `No se pudo: ${r.error}`
+  const nombre = r.nombre ?? primero
+  if (r.vinculada) {
+    await ctl($, 'actualizar')
+    return `Cuenta ${nombre} vinculada: ya tenía la sesión iniciada en ${r.carpeta}. Para mandarle trabajo, pídelo en el chat («mándalo a mi cuenta ${nombre}»).`
+  }
+  esperaCuenta?.cancel()
+  const desde = Date.now()
+  esperaCuenta = $.clock.every(10_000, async () => {
+    if (Date.now() - desde > 15 * 60_000) {
+      esperaCuenta?.cancel()
+      esperaCuenta = null
+      $.ui.toast(`Cuenta ${nombre}: no vi la sesión iniciada en 15 min. Vuelve a escribir /monitor cuenta ${nombre} cuando quieras.`)
+      return
+    }
+    const e = (await ctl($, 'cuenta-esperar', [nombre, r.carpeta ?? ''], 45_000)) as (Ctl & { vinculada?: boolean }) | null
+    if (!e?.vinculada) return
+    esperaCuenta?.cancel()
+    esperaCuenta = null
+    await ctl($, 'actualizar')
+    $.ui.toast(`Cuenta ${nombre} vinculada al Monitor`)
+  })
+  return r.abierta
+    ? `Abrí una ventana de terminal con Claude Code para la cuenta ${nombre}. Sigue sus pasos, inicia sesión con tu OTRA cuenta de Claude y cierra la ventana: el Monitor la vincula solo (te aviso).`
+    : `No pude abrir una terminal. Copia esto en una terminal, inicia sesión con tu OTRA cuenta (si no te lo pide, escribe /login) y ciérrala; el Monitor la vincula solo:\n${r.comando ?? ''}`
+}
+
+/** /monitor cuentas: las cuentas extra con lo que les queda. */
+async function comandoCuentas($: EngineInterface) {
+  const r = (await ctl($, 'diagnostico')) as (Ctl & Partial<Diagnostico>) | null
+  if (!r?.cuentas) return 'No encontré Python.'
+  const pct = (k: string) => {
+    const v = queda(k)
+    return v === null ? 'sin datos' : `${Math.round(v)} %`
+  }
+  const filas = [
+    ...r.cuentas.claude.map(c => `Claude · ${c.nombre}: queda ${pct(`claude5@${c.nombre}`)} (5 h) · ${pct(`claude7@${c.nombre}`)} (semana)`),
+    ...r.cuentas.codex.map(c => `Codex · ${c.nombre}: queda ${pct(`codex5@${c.nombre}`)} (5 h) · ${pct(`codex7@${c.nombre}`)} (semana)`),
+  ]
+  return filas.length
+    ? `Cuentas extra:\n${filas.join('\n')}`
+    : 'No tienes cuentas extra. Vincula otra cuenta de Claude con /monitor cuenta <Nombre>.'
+}
+
 async function comandoReglas($: EngineInterface, opcion: string) {
   const mapa: Record<string, Reparto['alcance']> = { todas: 'todas', proyecto: 'proyecto', sesion: 'sesion', off: 'ninguna', ninguna: 'ninguna' }
   const alcance = mapa[opcion]
@@ -460,7 +524,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'monitor',
-      description: 'Abre o cierra el panel Monitor (PC, cuotas de IA, VPS). /monitor setup: configurarlo. /monitor reglas todas|proyecto|sesion|off: reparto entre IAs',
+      description: 'Abre o cierra el panel Monitor (PC, cuotas de IA, VPS). /monitor setup: configurarlo. /monitor reglas todas|proyecto|sesion|off: reparto entre IAs. /monitor cuenta <Nombre>: vincular otra cuenta de Claude; /monitor cuentas: verlas',
     })
     await $.command.register({
       name: 'widget',
@@ -488,6 +552,8 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'monitor' }, async ($, e) => {
     const [sub = '', opcion = ''] = e.args.trim().toLowerCase().split(/\s+/)
     if (sub === 'reglas') return { text: await comandoReglas($, opcion) }
+    if (sub === 'cuenta') return { text: await comandoCuenta($, e.args.trim().split(/\s+/).slice(1)) }
+    if (sub === 'cuentas') return { text: await comandoCuentas($) }
     if (sub === 'setup') {
       await abrirSetup($)
       return { text: 'Configuración del Monitor abierta en el panel.' }

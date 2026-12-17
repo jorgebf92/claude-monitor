@@ -79,23 +79,28 @@ No la pidas en el chat. La clave se escribe en la pantalla de opciones que muest
 
 Aunque en el paso 2 no lo haya dicho, pregunta siempre, en una pregunta con opciones (Sí / No / Más tarde):
 
-> ¿Tienes otra cuenta de Claude (por ejemplo, la del trabajo o una segunda suscripción) que quieras vincular? El panel te mostrará su cupo y podrás mandarle trabajo: lo hará con sus propios tokens, sin gastar los de esta cuenta.
+> ¿Tienes otra cuenta de Claude con plan de pago (Pro, Max o superior: por ejemplo, la del trabajo o una segunda suscripción) que quieras vincular? El panel te mostrará su cupo y podrás mandarle trabajo: lo hará con sus propios tokens, sin gastar los de esta cuenta. Una cuenta gratuita no sirve: Claude Code no la deja iniciar sesión.
+
+Si dice que no (o solo tiene una cuenta gratuita), no insistas y ofrécele lo que ya tiene para ahorrar su cupo de Claude, según lo que usa (paso 2):
+
+- **Claude en Antigravity** (si tiene el plan de Google): son modelos de Claude (Sonnet, Opus) que gastan el cupo de Google, no el de su cuenta de Claude. Es lo más parecido a una segunda cuenta de Claude. Se le pide a Claude «mándalo a Claude de Antigravity».
+- **Codex** (si tiene ChatGPT) y **Gemini en Antigravity**: «mándalo a Codex», «mándalo a Gemini».
+- Con el reparto activo (paso 8), Claude los usa solo cuando a su cuenta le quede poco, pidiendo permiso en cada envío.
+
+Si más adelante consigue otra cuenta de pago, le basta con escribir `/monitor cuenta <Nombre>`.
 
 Si dice que sí, guíala:
 
-1. Elige con ella un nombre corto (por ejemplo `Trabajo`) y una carpeta para esa cuenta: `~/.claude-<nombre en minúsculas>` (en Windows, `$HOME\.claude-<nombre>`).
-2. Que inicie sesión ella, en su terminal, con la otra cuenta (tú no ves ni escribes su contraseña):
-   - Windows (PowerShell): `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-trabajo"; claude`
-   - macOS / Linux: `CLAUDE_CONFIG_DIR=~/.claude-trabajo claude`
-
-   Dentro escribe `/login`, entra con la otra cuenta y cierra `claude`. Que te avise al terminar.
-3. Vincúlala: `PY WIDGET --ctl cuenta-add claude "<Nombre>" "<carpeta>"`.
-4. Comprueba: `PY WIDGET --ctl actualizar`, espera un minuto y luego `--ctl diagnostico` deben mostrar «Claude · <Nombre>» en ✅. Si sale «sin datos», la sesión de esa carpeta no quedó iniciada: repite el paso 2. En macOS el token puede quedar en el Llavero y no en la carpeta: dilo si pasa.
-5. Explícale en dos líneas cómo usarla: en el chat basta con «mándalo a mi otra cuenta de Claude» (o «a mi cuenta <Nombre>»); el agente trabaja en una copia aislada del proyecto con los tokens de esa cuenta, solo lee y edita archivos (no corre comandos), y Claude revisa y pide permiso antes de aplicar los cambios.
+1. Avísale que esa otra cuenta necesita un plan de pago de Claude (Pro, Max o superior): con una cuenta gratuita, al iniciar sesión Claude Code muestra «Elige un plan para usar Claude Code» y no se puede vincular. Elige con ella un nombre de una palabra (por ejemplo `Trabajo`).
+2. Dile que escriba `/monitor cuenta <Nombre>` (ej.: `/monitor cuenta Trabajo`). Se abre una ventana de terminal con Claude Code para esa cuenta (carpeta `~/.claude-<nombre>`): que siga sus pasos e inicie sesión con su OTRA cuenta (si no se lo pide, que escriba `/login`) y cierre la ventana. El Monitor la vincula solo y avisa «Cuenta <Nombre> vinculada». Tú no ves ni escribes su contraseña.
+   - Si no se abrió la ventana, el comando muestra la línea para pegar en una terminal; el resto funciona igual.
+   - Sin el comando (o si prefiere hacerlo a mano): que inicie sesión con `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-trabajo"; claude` (PowerShell) o `CLAUDE_CONFIG_DIR=~/.claude-trabajo claude` (macOS / Linux), y vincúlala tú con `PY WIDGET --ctl cuenta-add claude "<Nombre>" "<carpeta>"`.
+3. Comprueba: `/monitor cuentas` debe listarla con su cupo, o `PY WIDGET --ctl diagnostico` mostrar «Claude · <Nombre>» en ✅ (espera un minuto tras vincularla). Si sale «sin datos», la sesión no quedó iniciada: que repita `/monitor cuenta <Nombre>`.
+4. Explícale en dos líneas cómo usarla: en el chat basta con «mándalo a mi otra cuenta de Claude» (o «a mi cuenta <Nombre>»); el agente trabaja en una copia aislada del proyecto con los tokens de esa cuenta, solo lee y edita archivos (no corre comandos), y Claude revisa y pide permiso antes de aplicar los cambios.
 
 Pregunta lo mismo por otra cuenta de ChatGPT si usa Codex: se inicia sesión con `CODEX_HOME=<carpeta> codex login` (en PowerShell: `$env:CODEX_HOME="<carpeta>"; codex login`) y se vincula con `PY WIDGET --ctl cuenta-add codex "<Nombre>" "<carpeta>"`.
 
-Quitar una cuenta: `PY WIDGET --ctl cuenta-del claude "<Nombre>"` (o `codex`).
+Quitar una cuenta: `/monitor cuenta quitar <Nombre>`, o `PY WIDGET --ctl cuenta-del claude "<Nombre>"` (o `codex`).
 
 ### 8. Reparto de trabajo entre IAs (solo si tiene más de un servicio de IA)
 
@@ -110,5 +115,19 @@ Explica en dos líneas: cuando a su cuenta de Claude le quede poco, Claude solo 
 1. Corre `--ctl diagnostico` una última vez y muestra qué quedó en ✅, ❌ y ➖.
 2. Dile a la persona que escriba `/monitor` para abrir el panel y `/widget` si quiere el widget flotante en el escritorio.
 3. Si algo quedó en ❌, deja el paso exacto que falta, en una línea.
-4. Si vinculó otra cuenta de Claude, recuérdale en una línea cómo mandarle trabajo («mándalo a mi otra cuenta de Claude»). Si dijo «Más tarde» en el paso 7, dile que puede pedirte «vincula mi otra cuenta de Claude» cuando quiera.
-5. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).
+4. Si vinculó otra cuenta de Claude, recuérdale en una línea cómo mandarle trabajo («mándalo a mi otra cuenta de Claude»). Si dijo «Más tarde» en el paso 7, dile que cuando quiera escriba `/monitor cuenta <Nombre>`.
+5. Déjale esta chuleta de comandos, solo con las filas que le sirven según lo que usa (paso 2):
+
+   | Comando o frase | Para qué |
+   |---|---|
+   | `/monitor` | Abrir o cerrar el panel con el PC, las cuotas de IA y el VPS |
+   | `/monitor setup` | Revisar qué falta (✅ / ❌ / ➖), elegir modelos y cuentas |
+   | `/widget` | Encender o apagar el widget flotante de escritorio |
+   | `/monitor reglas todas` · `proyecto` · `sesion` · `off` | Dónde vale el reparto de trabajo entre IAs |
+   | `/monitor cuenta <Nombre>` | Vincular otra cuenta de Claude con plan de pago |
+   | `/monitor cuentas` | Ver las cuentas extra y lo que les queda |
+   | `/monitor cuenta quitar <Nombre>` | Desvincular una cuenta extra |
+   | `/monitor:orquestar <tarea>` | Repartir una tarea grande entre sus IAs (también de noche, con `/loop`) |
+   | «mándalo a Codex / Gemini / Claude de Antigravity / mi cuenta <Nombre>» | Delegar un trabajo a esa IA con su propio cupo |
+   | `claude plugin update monitor@claude-monitor` (en una terminal) | Actualizar el plugin a mano |
+6. Si abrió el widget, explícale en pocas líneas cómo manejarlo: arrastrar para moverlo; **doble clic para minimizarlo** a una línea (o clic derecho → Minimizar) y doble clic para expandirlo; clic en el título de una sección para plegarla; 🔅 para la transparencia; ◐ para día/noche; clic derecho → Salir para cerrarlo (o `/widget`).

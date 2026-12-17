@@ -1383,6 +1383,8 @@ def cuenta(accion, tipo, nombre, carpeta=""):
         return "nombre: hasta 20 letras, números, espacios, punto o guion"
     d = _leer_cfg_archivo()
     lista = [c for c in d.get(f"cuentas_{tipo}", []) if c.get("nombre") != nombre]
+    if accion == "del" and len(lista) == len(d.get(f"cuentas_{tipo}", [])):
+        return f"no hay una cuenta extra «{nombre}»"
     if accion == "add":
         if not carpeta.strip():
             return "falta la carpeta de la cuenta"
@@ -1390,6 +1392,79 @@ def cuenta(accion, tipo, nombre, carpeta=""):
     d[f"cuentas_{tipo}"] = lista
     _guardar_cfg_archivo(d)
     return ""
+
+
+def _entorno_cuenta(carpeta):
+    """Entorno para `claude` con otra cuenta: su carpeta y nada de la sesión de Claude Code que lanzó esto."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CLAUDECODE", "ANTHROPIC_"))}
+    env["CLAUDE_CONFIG_DIR"] = carpeta
+    return env
+
+
+def sesion_claude(carpeta):
+    """¿Hay una sesión de Claude iniciada en esa carpeta? Lo pregunta a `claude auth status` (también ve el Llavero
+    de macOS); sin `claude`, mira si está su archivo de credenciales."""
+    exe = shutil.which("claude")
+    if exe:
+        try:
+            r = subprocess.run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=30, creationflags=NO_WIN, env=_entorno_cuenta(carpeta))
+            return bool(json.loads(r.stdout[r.stdout.index("{"):]).get("loggedIn"))
+        except Exception:
+            pass
+    return os.path.exists(os.path.join(carpeta, ".credentials.json"))
+
+
+def preparar_cuenta_claude(nombre):
+    """/monitor cuenta <Nombre>: crea la carpeta de la cuenta y abre una terminal con `claude` apuntando a ella para
+    que la persona inicie sesión. Si ya hay sesión, la vincula al momento."""
+    nombre = nombre.strip()
+    if not nombre or len(nombre) > 20 or not re.fullmatch(r"[\w-]+", nombre):
+        return {"error": "nombre: una palabra de hasta 20 letras, números o guiones (ej.: Trabajo)"}
+    carpeta = os.path.join(HOME, ".claude-" + nombre.lower())
+    if os.path.normcase(carpeta) == os.path.normcase(cuentas("claude")[0][1]):
+        return {"error": "esa es la carpeta de tu cuenta principal"}
+    os.makedirs(carpeta, exist_ok=True)
+    comando = (f"$env:CLAUDE_CONFIG_DIR = '{carpeta}'; claude" if WIN else f"CLAUDE_CONFIG_DIR='{carpeta}' claude")
+    out = {"nombre": nombre, "carpeta": carpeta, "comando": comando, "abierta": False}
+    if sesion_claude(carpeta):
+        err = cuenta("add", "claude", nombre, carpeta)
+        return {**out, "error": err} if err else {**out, "vinculada": True}
+    if not shutil.which("claude"):
+        return {**out, "error": "no encuentro `claude` en el PATH: instala Claude Code en la terminal primero"}
+    aviso = (f"Cuenta {nombre} para el Monitor: sigue los pasos de Claude Code (tema y luego iniciar sesion) y entra "
+             "con tu OTRA cuenta de Claude; si no te lo pide, escribe /login. Al terminar cierra esta ventana: "
+             "el Monitor la vincula solo.")
+    try:
+        if WIN:
+            script = f"Write-Host \"{aviso}\" -ForegroundColor Cyan; claude"
+            subprocess.Popen(["powershell.exe", "-NoExit", "-NoProfile", "-Command", script],
+                             creationflags=0x00000010, env=_entorno_cuenta(carpeta), cwd=HOME)  # CREATE_NEW_CONSOLE
+            out["abierta"] = True
+        elif MAC:
+            linea = f"echo '{aviso}'; CLAUDE_CONFIG_DIR='{carpeta}' claude"
+            r = subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{linea}"', "-e",
+                                'tell application "Terminal" to activate'], capture_output=True, timeout=15)
+            out["abierta"] = r.returncode == 0
+        else:
+            for term in ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm"):
+                if shutil.which(term):
+                    linea = f"echo '{aviso}'; claude; exec $SHELL"
+                    args = ["--", "bash", "-c", linea] if term == "gnome-terminal" else ["-e", "bash", "-c", linea]
+                    subprocess.Popen([term, *args], env=_entorno_cuenta(carpeta), start_new_session=True)
+                    out["abierta"] = True
+                    break
+    except Exception as e:
+        out["aviso_terminal"] = f"no pude abrir la terminal ({type(e).__name__})"
+    return out
+
+
+def esperar_cuenta_claude(nombre, carpeta):
+    """La consulta que repite el mod mientras la persona inicia sesión: vincula la cuenta en cuanto hay sesión."""
+    if not sesion_claude(carpeta):
+        return {"vinculada": False}
+    err = cuenta("add", "claude", nombre, carpeta)
+    return {"vinculada": not err, "error": err or None}
 
 
 # ---------------- Control desde el mod de Claude ----------------
@@ -1754,6 +1829,10 @@ def ctl(accion, mantener_datos=False, args=()):
     elif accion == "config-set":
         err = config_set(*(args + ["", ""])[:2])
         return {**info, "ok": not err, "error": err or None}
+    elif accion == "cuenta-preparar":  # Nombre
+        return {**info, "ok": True, **preparar_cuenta_claude((args + [""])[0])}
+    elif accion == "cuenta-esperar":  # Nombre carpeta
+        return {**info, "ok": True, **esperar_cuenta_claude(*(args + ["", ""])[:2])}
     elif accion in ("cuenta-add", "cuenta-del"):
         err = cuenta(accion[7:], *(args + ["", "", ""])[:3])
         return {**info, "ok": not err, "error": err or None}

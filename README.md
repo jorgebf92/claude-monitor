@@ -61,6 +61,7 @@ Claude revisará tu equipo, te dirá qué falta y te guiará paso a paso ([CONFI
 1. Escribe `/monitor` para abrir el panel.
 2. Pulsa **Configurar** (o `/monitor setup`) y arregla lo que salga en ❌.
 3. Elige si quieres el reparto entre IAs **en todas tus sesiones**, **solo en este proyecto** o no. También con `/monitor reglas todas | proyecto | sesion | off`.
+4. ¿Tienes otra cuenta de Claude con plan de pago? Vincúlala con `/monitor cuenta <Nombre>` (ej.: `/monitor cuenta Trabajo`): se abre una terminal para iniciar sesión con ella y el Monitor la vincula solo. Verás su cupo y podrás mandarle trabajo. `/monitor cuentas` las lista y `/monitor cuenta quitar <Nombre>` la desvincula.
 
 ## Manejar el widget
 
