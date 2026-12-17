@@ -11,7 +11,7 @@ de cada ventana con ~10 % de error.
 - Lo que gastará uno nuevo: Mequiv por unidad de trabajo (medido en los trabajos anteriores) por sus
   unidades (tamaño de los archivos reservados y del encargo).
 """
-import glob, json, os, re, shutil, statistics, subprocess, sys, time
+import glob, json, os, re, shutil, statistics, subprocess, sys, time, urllib.request
 
 NO_WIN = 0x08000000 if sys.platform == "win32" else 0
 PESOS = (1.0, 0.1, 6.0)  # entrada nueva, entrada de caché, salida
@@ -19,20 +19,24 @@ RESERVA = 5.0  # puntos de cupo que no se planea gastar
 VENTANAS = ("5h", "semana")
 # Antes de medir trabajos propios. Codex: mediana de 20 sesiones «codex exec» (0,12 Mequiv por trabajo de
 # ~2 unidades). Antigravity: dos trabajos de 2 unidades medidos el 16-12-2026 (0,03-0,04 Mequiv).
-PRIOR_MEQ_UNIDAD = {"codex": 0.06, "gemini": 0.014, "agy_claude": 0.014}
+# Claude (otra cuenta tuya, `claude -p`): sin medir todavía, se supone como Codex.
+PRIOR_MEQ_UNIDAD = {"codex": 0.06, "gemini": 0.014, "agy_claude": 0.014, "claude": 0.06}
 # % por Mequiv antes de calibrar. Codex Plus: ajuste de 7 semanas y 17 ventanas de 5 h. Gemini: un trabajo
 # medido el 16-12-2026 dio ~8 (5 h) y ~2 (semana); se dobla por precaución hasta tener medidas propias.
 # Claude en Antigravity: sin medir, se supone igual.
 PRIOR_CAL = {"codex": {"5h": 12.0, "semana": 2.0}, "gemini": {"5h": 16.0, "semana": 4.0},
-             "agy_claude": {"5h": 16.0, "semana": 4.0}}
-RUIDO_AGY = 0.3  # `agy usage` varía unas décimas entre lecturas seguidas: menos que esto no enseña nada
+             "agy_claude": {"5h": 16.0, "semana": 4.0}, "claude": {"5h": 16.0, "semana": 4.0}}
+# Bajada del cupo que se cree: `agy usage` varía unas décimas entre lecturas; Claude da % enteros.
+RUIDO = {"agy": 0.3, "claude": 1.0}
 # Puntos de cupo medidos (sumando ventanas o trabajos) a partir de los cuales la calibración propia vale
 # Antigravity: sus lecturas saltan hasta ~1 punto (se vio el cupo «subir» tras un trabajo): hacen falta más puntos.
-MIN_PUNTOS = {"codex": 2.0, "agy": 3.0}
+MIN_PUNTOS = {"codex": 2.0, "agy": 3.0, "claude": 3.0}
 PLAN_PRIOR_CODEX = "plus"  # el plan con que se midieron los valores de arranque de Codex
 # Sin trabajos medidos de ese modelo: se escala por su nivel de consumo
 MULT_CONSUMO = {"muy bajo": 0.4, "bajo": 0.6, "medio": 1.0, "alto": 1.8, "muy alto": 3.0}
 AGY_GRUPO = {"gemini": "Gemini Models", "agy_claude": "Claude and GPT models"}
+# Pesos de Claude por precio: escribir caché cuesta 1,25 veces la entrada y la salida 5 veces
+PESOS_CLAUDE = (1.0, 1.25, 0.1, 5.0)  # entrada nueva, escritura de caché, lectura de caché, salida
 IGNORAR = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
 
 
@@ -48,7 +52,22 @@ def mequiv(nuevo, cache, salida):
 def claves(ia, suf=""):
     """Claves de cuotas.json de las ventanas (5 h, semana) que gasta esa IA."""
     return {"codex": ("codex5" + suf, "codex7" + suf), "gemini": ("gemini5", "gemini7"),
-            "agy_claude": ("agy3p5", "agy3p7")}[ia]
+            "agy_claude": ("agy3p5", "agy3p7"), "claude": ("claude5" + suf, "claude7" + suf)}[ia]
+
+
+def grupo(ia, cuenta_dir=""):
+    """Qué cupo comparten los trabajos: el grupo de modelos de Antigravity o la carpeta de la cuenta de Claude."""
+    if ia == "claude":
+        return "claude:" + os.path.normcase(os.path.normpath(cuenta_dir or ""))
+    return AGY_GRUPO.get(ia)
+
+
+def _grupo_t(t):
+    return grupo(t["ia"], t.get("cuenta_dir", ""))
+
+
+def _ruido(ia):
+    return RUIDO["claude" if ia == "claude" else "agy"]
 
 
 # ---------------- Tamaño del trabajo ----------------
@@ -126,6 +145,51 @@ def salida_agy(texto):
     return None
 
 
+def salida_claude(texto):
+    """De la salida json de `claude -p --output-format json`: (Mequiv, respuesta, es_error). None si no se entiende.
+    Suma todos los modelos que usó (también los baratos de tareas internas)."""
+    for ln in reversed(texto.splitlines()):
+        ln = ln.strip()
+        if not ln.startswith("{"):
+            continue
+        try:
+            d = json.loads(ln)
+        except Exception:
+            continue
+        if d.get("type") != "result":
+            continue
+        usos = list((d.get("modelUsage") or {}).values())
+        if usos:
+            filas = [(u.get("inputTokens", 0), u.get("cacheCreationInputTokens", 0),
+                      u.get("cacheReadInputTokens", 0), u.get("outputTokens", 0)) for u in usos]
+        else:
+            u = d.get("usage") or {}
+            filas = [(u.get("input_tokens", 0), u.get("cache_creation_input_tokens", 0),
+                      u.get("cache_read_input_tokens", 0), u.get("output_tokens", 0))]
+        m = sum(sum(p * x for p, x in zip(PESOS_CLAUDE, f)) for f in filas) / 1e6
+        return round(m, 5), str(d.get("result") or ""), bool(d.get("is_error"))
+    return None
+
+
+def claude_usage(carpeta_cuenta):
+    """{grupo: {"5h": queda %, "semana": queda %}} de esa cuenta de Claude, con el token de su carpeta. None si no
+    se puede (sin token o vencido: el recolector lo renueva)."""
+    try:
+        o = json.load(open(os.path.join(carpeta_cuenta, ".credentials.json"), encoding="utf-8"))["claudeAiOauth"]
+        if o.get("expiresAt", 0) / 1000 < time.time() + 60:
+            return None
+        rq = urllib.request.Request("https://api.anthropic.com/api/oauth/usage", headers={
+            "Authorization": "Bearer " + o["accessToken"], "anthropic-beta": "oauth-2025-04-20",
+            "User-Agent": "monitor-widget"})
+        with urllib.request.urlopen(rq, timeout=15) as r:
+            u = json.loads(r.read())
+        out = {w: 100 - float(u[k]["utilization"] or 0) for w, k in (("5h", "five_hour"), ("semana", "seven_day"))
+               if u.get(k)}
+        return {grupo("claude", carpeta_cuenta): out} if out else None
+    except Exception:
+        return None
+
+
 def _agy_usage_una(exe):
     r = subprocess.run([exe, "usage", "--json"], capture_output=True, text=True, timeout=45,
                        creationflags=NO_WIN, encoding="utf-8")
@@ -139,7 +203,7 @@ def _agy_usage_una(exe):
 
 
 _CORTE = re.compile(r"usage limit|rate[ _-]?limit|quota|resource[ _-]?exhausted|limit reached|"
-                    r"out of credits|insufficient credits|try again (?:at|in) ", re.I)
+                    r"out of credits|insufficient credits|try again (?:at|in) |hit your (?:\w+ )?limit", re.I)
 
 
 def corte_por_cupo(texto, codigo):
@@ -150,11 +214,13 @@ def corte_por_cupo(texto, codigo):
         return bool(_CORTE.search(cola))
     for ln in reversed(cola.splitlines()):
         ln = ln.strip()
-        if ln.startswith("{") and '"status"' in ln:
+        if ln.startswith("{") and ('"status"' in ln or '"is_error"' in ln):
             try:
                 d = json.loads(ln)
             except Exception:
                 continue
+            if "is_error" in d:  # claude -p: el error viene en result
+                return bool(d.get("is_error")) and bool(_CORTE.search(str(d.get("result") or "")))
             return d.get("status") not in (None, "SUCCESS") and bool(_CORTE.search(ln))
     return False
 
@@ -191,14 +257,14 @@ def medir(t, otros, cal_cuenta):
     baja = _baja(t, otros)
     if baja and m > 0:
         # Lo que bajó el cupo es suyo: si supera el ruido, vale más que la conversión por tokens
-        out["pct"].update({w: round(b, 3) for w, b in baja.items() if b >= RUIDO_AGY})
+        out["pct"].update({w: round(b, 3) for w, b in baja.items() if b >= _ruido(t["ia"])})
     return out
 
 
-def _grupos_agy(ia, historial):
+def _grupos_agy(ia, historial, cuenta_dir=""):
     """[(Mequiv sumados, {ventana: puntos que bajó el cupo})] por cada grupo de trabajos que se solaparon."""
-    grupo = AGY_GRUPO.get(ia)
-    xs = sorted((t for t in historial if AGY_GRUPO.get(t["ia"]) == grupo and t.get("fin")), key=inicio)
+    g_ = grupo(ia, cuenta_dir)
+    xs = sorted((t for t in historial if _grupo_t(t) == g_ and t.get("fin")), key=inicio)
     grupos, actual, fin = [], [], 0.0
     for t in xs:
         if actual and inicio(t) >= fin:
@@ -212,8 +278,8 @@ def _grupos_agy(ia, historial):
     for g in grupos:
         if any(t.get("mequiv") is None for t in g):
             continue  # uno sin medir: la bajada del cupo no se puede repartir
-        antes = (g[0].get("cupo_antes") or {}).get(grupo)
-        despues = (max(g, key=lambda t: t["fin"]).get("cupo_despues") or {}).get(grupo)
+        antes = (g[0].get("cupo_antes") or {}).get(g_)
+        despues = (max(g, key=lambda t: t["fin"]).get("cupo_despues") or {}).get(g_)
         m = sum(t["mequiv"] for t in g)
         if antes and despues and m > 0:
             baja = {w: antes[w] - despues[w] for w in VENTANAS if w in antes and w in despues}
@@ -223,15 +289,15 @@ def _grupos_agy(ia, historial):
 
 
 def _baja(t, otros):
-    """Puntos que bajó el cupo de Antigravity durante el trabajo t, si corrió solo en su grupo; si no, None."""
-    grupo = AGY_GRUPO.get(t["ia"])
-    if not grupo:
+    """Puntos que bajó el cupo (Antigravity o cuenta de Claude) durante el trabajo t, si corrió solo en su grupo."""
+    g_ = _grupo_t(t)
+    if not g_:
         return None
-    antes, despues = (t.get("cupo_antes") or {}).get(grupo), (t.get("cupo_despues") or {}).get(grupo)
+    antes, despues = (t.get("cupo_antes") or {}).get(g_), (t.get("cupo_despues") or {}).get(g_)
     if not antes or not despues:
         return None
     fin, ini = t.get("fin") or time.time(), inicio(t)
-    if any(o["id"] != t["id"] and AGY_GRUPO.get(o["ia"]) == grupo and inicio(o) < fin
+    if any(o["id"] != t["id"] and _grupo_t(o) == g_ and inicio(o) < fin
            and (o.get("fin") or time.time()) > ini for o in otros):
         return None
     return {w: antes[w] - despues[w] for w in VENTANAS if w in antes and w in despues}
@@ -321,18 +387,22 @@ def calibracion(ia, carpeta_cuenta, cache_file, historial):
     # Antigravity: lo que bajó el cupo sobre los Mequiv gastados, sumado entre trabajos para compensar el ruido de
     # cada lectura. Los que corrieron a la vez en el mismo grupo cuentan juntos: el cupo antes del primero y después
     # del último, contra los Mequiv de todos (al orquestar, lo normal es lanzarlos en paralelo).
-    pares = _grupos_agy(ia, historial)
+    # Claude (otra cuenta): igual, con el % que da su consulta de uso antes y después de cada trabajo.
+    pares = _grupos_agy(ia, historial, carpeta_cuenta if ia == "claude" else "")
+    clave, quien = ("claude", "esa cuenta de Claude") if ia == "claude" else ("agy", "Antigravity")
     out = {}
     for w in VENTANAS:
         bajas = [(m, b[w]) for m, b in pares if w in b]
         puntos = sum(x for _, x in bajas)
-        out[w] = round(puntos / sum(m for m, _ in bajas), 2) if puntos >= MIN_PUNTOS["agy"] and puntos > 0 else None
+        out[w] = round(puntos / sum(m for m, _ in bajas), 2) if puntos >= MIN_PUNTOS[clave] and puntos > 0 else None
     if all(out[w] for w in VENTANAS):
-        out["base"] = f"calibrado con {len(pares)} trabajo(s) tuyos de Antigravity"
+        out["base"] = f"calibrado con {len(pares)} trabajo(s) tuyos de {quien}"
     else:
         out.update({w: out[w] or PRIOR_CAL[ia][w] for w in VENTANAS})
-        out["base"] = ("valores de arranque (medidos en un plan de 20 USD de Google): tus trabajos de Antigravity "
-                       f"aún no suman {MIN_PUNTOS['agy']:g} puntos de cupo medido en cada ventana")
+        origen = ("supuestos, sin medir todavía en ningún plan de Claude" if ia == "claude"
+                  else "medidos en un plan de 20 USD de Google")
+        out["base"] = (f"valores de arranque ({origen}): tus trabajos de {quien} aún no suman "
+                       f"{MIN_PUNTOS[clave]:g} puntos de cupo medido en cada ventana")
         out["sin_calibrar"] = True
     return out
 

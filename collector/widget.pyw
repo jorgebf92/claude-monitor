@@ -1413,6 +1413,7 @@ USOS = {  # para qué sirve cada familia (de la descripción de cada empresa)
 }
 REPARTO_DEFECTO = {"umbral_pct": 30, "orquestador": "claude-opus-5-5", "subagente": "claude-sonnet-5-5",
                    "codex": "", "gemini": "gemini-4-neon-medium", "agy_claude": "claude-sonnet-5-5-medium",
+                   "claude": "claude-sonnet-5-5",
                    "alcance": "", "proyectos": []}
 # alcance de las reglas: "" sin elegir, todas, proyecto (solo las carpetas de «proyectos»), sesion o ninguna
 ESFUERZOS = ("low", "medium", "high", "xhigh")
@@ -1520,19 +1521,27 @@ def modelos(refrescar=False):
 
 def cuenta_delegar(ia, nombre):
     """Cuenta con la que corre un trabajo: (nombre, carpeta). Vacío = la principal.
-    Solo Codex tiene cuentas extra; Antigravity usa la sesión abierta en agy."""
+    Codex y Claude tienen cuentas extra (Claude solo esas: la principal es la que orquesta); Antigravity usa la
+    sesión abierta en agy."""
     import trabajos
     nombre = (nombre or "").strip()
-    if nombre.lower() in ("", "principal"):
+    extra = cuentas(ia)[1:] if ia in ("codex", "claude") else []
+    if ia == "claude":
+        if nombre.lower() in ("", "principal"):
+            if len(extra) == 1:  # una sola cuenta extra: esa
+                return extra[0][2], extra[0][1]
+            raise trabajos.Error("di con qué cuenta extra de Claude: "
+                                 + (", ".join(n for _, _, n in extra) or "no hay ninguna; añádela en /monitor setup"))
+    elif nombre.lower() in ("", "principal"):
         return "", ""
-    if ia != "codex":
+    if ia not in ("codex", "claude"):
         raise trabajos.Error("Antigravity usa la cuenta con la que está abierta la sesión de agy: no se elige cuenta")
-    for _, carpeta, n in cuentas("codex")[1:]:
+    for _, carpeta, n in extra:
         if n.lower() == nombre.lower():
             return n, carpeta
-    extra = [n for _, _, n in cuentas("codex")[1:]]
-    raise trabajos.Error(f"no hay una cuenta de Codex «{nombre}». Cuentas: principal"
-                         + "".join(", " + n for n in extra))
+    nom = "Codex" if ia == "codex" else "Claude"
+    raise trabajos.Error(f"no hay una cuenta de {nom} «{nombre}». Cuentas: "
+                         + ", ".join((["principal"] if ia == "codex" else []) + [n for _, _, n in extra]))
 
 
 def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
@@ -1540,7 +1549,7 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
     ahora y dónde cabría el resto."""
     import trabajos, cupo
     if ia not in trabajos.IAS:
-        raise trabajos.Error("ia: codex, gemini o agy_claude")
+        raise trabajos.Error("ia: codex, gemini, agy_claude o claude")
     proyecto = os.path.normpath(os.path.abspath(os.path.expanduser(proyecto or "")))
     if not os.path.isdir(proyecto):
         raise trabajos.Error(f"no existe la carpeta del proyecto: {proyecto}")
@@ -1556,7 +1565,7 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
 
     def una(ia_, modelo_, nombre, carpeta, archivos_):
         modelo_ = (modelo_ or rep_.get(ia_) or "").strip()
-        lista = m.get("codex" if ia_ == "codex" else "agy") or []
+        lista = m.get({"codex": "codex", "claude": "claude"}.get(ia_, "agy")) or []
         nivel = next((x["consumo"] for x in lista if x["id"] == modelo_), "medio")
         e = cupo.estimar(cuotas, ia_, modelo_, nivel, "@" + nombre if nombre else "",
                          carpeta or cuentas("codex")[0][1], cache, hist, proyecto, archivos_, encargo)
@@ -1571,6 +1580,8 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
             otras += [("codex", n, c) for _, c, n in cuentas("codex")]
         if shutil.which("agy"):
             otras += [("gemini", "", ""), ("agy_claude", "", "")]
+        if shutil.which("claude"):
+            otras += [("claude", n, c) for _, c, n in cuentas("claude")[1:]]
         est["el_resto_cabe_en"] = []
         for ia2, n2, c2 in otras:
             if (ia2, n2) == (ia, nombre):
@@ -1610,6 +1621,10 @@ def opciones_delegar():
         out["agy_claude"] = {"cuentas": [{"cuenta": "Antigravity", **cupo("agy3p5", "agy3p7")}],
                              "modelos": lista([x for x in agy if x["id"].startswith("claude-")]),
                              "modelo_por_defecto": r.get("agy_claude")}
+    extra = cuentas("claude")[1:]
+    if extra and shutil.which("claude"):  # otras cuentas tuyas de Claude: cada una con su cupo
+        out["claude"] = {"cuentas": [{"cuenta": n, **cupo("claude5" + s, "claude7" + s)} for s, _, n in extra],
+                         "modelos": lista(m.get("claude") or []), "modelo_por_defecto": r.get("claude")}
     return out
 
 

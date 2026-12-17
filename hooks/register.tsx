@@ -175,6 +175,12 @@ async function cargarCatalogo($: EngineInterface, refrescarLista = false) {
   await update($, catalogo, () => c)
 }
 
+/** Nombres de las cuentas extra de Claude que el recolector está leyendo (filas claude5@Nombre). */
+function otrasCuentasClaude() {
+  const filas = ultimo?.secciones.flatMap(s => s.filas) ?? []
+  return filas.filter(f => f.clave.startsWith('claude5@') && typeof f.pct === 'number').map(f => f.clave.slice('claude5@'.length))
+}
+
 /** Cuánto le queda a una fila de cuota (pct = % restante), o null si no hay dato. */
 function queda(clave: string) {
   const f = ultimo?.secciones.flatMap(s => s.filas).find(x => x.clave === clave)
@@ -230,6 +236,7 @@ function reglas(aqui: boolean) {
     queda('codex5') !== null && `Codex (cuenta de ChatGPT, modelo ${r.codex || 'el predeterminado'}): herramienta delegar con ia "codex".`,
     queda('gemini5') !== null && `Gemini en Antigravity (${r.gemini}): delegar con ia "gemini".`,
     queda('agy3p5') !== null && `Claude en Antigravity (${r.agy_claude}, cupo de Google, no el tuyo): delegar con ia "agy_claude".`,
+    ...otrasCuentasClaude().map(n => `Tu otra cuenta de Claude «${n}» (${r.claude}, su propio cupo, no el de esta sesión; solo lee y edita, no corre comandos): delegar con ia "claude" y cuenta "${n}".`),
   ].filter((x): x is string => typeof x === 'string')
   const cuotas = `${rutas.datos}/cuotas.json`.replace(/\\/g, '/')
   const codex = `codex exec --skip-git-repo-check -s workspace-write${r.codex ? ` -m ${r.codex}` : ''} "<encargo>"`
@@ -264,12 +271,12 @@ const HERRAMIENTAS = [
   {
     name: 'delegar',
     description:
-      'Delega una tarea a otra IA (Codex, Gemini o Claude de Antigravity) en una copia aislada del proyecto: un worktree de git con rama propia, o una copia de la carpeta si no usa git. Reserva los archivos que va a tocar: si otro trabajo ya reservó alguno, se rechaza. Corre en segundo plano y gasta el cupo de esa cuenta, no el tuyo. Revisa el resultado con trabajos y trabajo_diff, y luego aplicar_trabajo o descartar_trabajo.',
+      'Delega una tarea a otra IA (Codex, Gemini, Claude de Antigravity u otra cuenta tuya de Claude) en una copia aislada del proyecto: un worktree de git con rama propia, o una copia de la carpeta si no usa git. Reserva los archivos que va a tocar: si otro trabajo ya reservó alguno, se rechaza. Corre en segundo plano y gasta el cupo de esa cuenta, no el tuyo. Revisa el resultado con trabajos y trabajo_diff, y luego aplicar_trabajo o descartar_trabajo.',
     whenToUse: 'Para mandar código, investigación o redacción larga a otra IA; varias en paralelo solo si sus archivos no se cruzan.',
     inputSchema: {
       type: 'object',
       properties: {
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude'], description: 'codex, gemini (Antigravity) o agy_claude (Claude en Antigravity)' },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'], description: 'codex, gemini (Antigravity), agy_claude (Claude en Antigravity) o claude (otra cuenta tuya de Claude: solo lee y edita, no corre comandos)' },
         encargo: { type: 'string', description: 'Qué hacer, con todo el contexto: el agente no ve esta conversación.' },
         archivos: {
           type: 'array',
@@ -279,7 +286,7 @@ const HERRAMIENTAS = [
         },
         proyecto: { type: 'string', description: 'Ruta absoluta de la carpeta del proyecto.' },
         modelo: { type: 'string', description: 'El que eligió la persona (ver opciones_delegar). Vacío: el elegido en /monitor setup.' },
-        cuenta: { type: 'string', description: 'Solo Codex: la cuenta que eligió la persona (ver opciones_delegar). Vacío: la principal.' },
+        cuenta: { type: 'string', description: 'Codex o claude: la cuenta que eligió la persona (ver opciones_delegar). Vacío: la principal de Codex; en claude, la única cuenta extra si hay una.' },
       },
       required: ['ia', 'encargo', 'archivos', 'proyecto'],
     },
@@ -292,12 +299,12 @@ const HERRAMIENTAS = [
     inputSchema: {
       type: 'object',
       properties: {
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude'] },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'] },
         encargo: { type: 'string', description: 'El encargo que vas a mandar (su tamaño cuenta).' },
         archivos: { type: 'array', items: { type: 'string' }, description: 'Los archivos o carpetas que reservará, en orden de prioridad.' },
         proyecto: { type: 'string', description: 'Ruta absoluta de la carpeta del proyecto.' },
         modelo: { type: 'string', description: 'Vacío: el elegido en /monitor setup.' },
-        cuenta: { type: 'string', description: 'Solo Codex. Vacío: la principal.' },
+        cuenta: { type: 'string', description: 'Codex o claude. Vacío: la principal de Codex; en claude, la única cuenta extra si hay una.' },
       },
       required: ['ia', 'encargo', 'archivos', 'proyecto'],
     },
@@ -345,9 +352,9 @@ const HERRAMIENTAS = [
       type: 'object',
       properties: {
         id: { type: 'string' },
-        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude'] },
+        ia: { type: 'string', enum: ['codex', 'gemini', 'agy_claude', 'claude'] },
         modelo: { type: 'string', description: 'Vacío: el elegido en /monitor setup.' },
-        cuenta: { type: 'string', description: 'Solo Codex. Vacío: la principal.' },
+        cuenta: { type: 'string', description: 'Codex o claude. Vacío: la principal de Codex; en claude, la única cuenta extra si hay una.' },
       },
       required: ['id', 'ia'],
     },
@@ -686,6 +693,7 @@ export const register: Register = (on, options) => {
               {elegir('codex', 'Codex (cuenta de ChatGPT)', cat.modelos.codex, [{ value: '', label: 'El predeterminado de Codex' }])}
               {elegir('gemini', 'Gemini en Antigravity', cat.modelos.agy.filter(m => m.id.startsWith('gemini-4-')))}
               {elegir('agy_claude', 'Claude en Antigravity (cupo de Google)', cat.modelos.agy.filter(m => m.id.startsWith('claude-')))}
+              {elegir('claude', 'Tus otras cuentas de Claude (cupo de cada una)', ultimaVersion(cat.modelos.claude))}
               {elegir('subagente', 'Subagente Claude (gasta tu cupo)', ultimaVersion(cat.modelos.claude).filter(m => !m.orquestador))}
               {cat.modelos.avisos.map(a => (
                 <Text key={`av-${a}`} color="warning" size="caption">

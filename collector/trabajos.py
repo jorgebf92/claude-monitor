@@ -18,7 +18,10 @@ IGNORAR_COPIA = shutil.ignore_patterns(".git", "node_modules", "__pycache__", ".
 MAX_COPIA = 300 * 1024 * 1024  # proyecto sin git más grande que esto: no se copia
 ACTIVOS = ("corriendo", "terminado", "sin_cupo")  # estados que mantienen la reserva (y la copia)
 MEDIDAS = ("mequiv", "cupo_antes", "cupo_despues", "consumo", "consumo_error")  # lo que anota _medir
-IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)"}
+IAS = {"codex": "Codex", "gemini": "Gemini (Antigravity)", "agy_claude": "Claude (Antigravity)",
+       "claude": "Claude (otra cuenta)"}
+# Herramientas de `claude -p` en un trabajo: leer y editar en su copia, sin terminal (no hay sandbox en Windows)
+CLAUDE_HERRAMIENTAS = "Read,Edit,Write,Glob,Grep"
 
 
 class Error(Exception):
@@ -122,6 +125,15 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
         # El encargo va por stdin: así no pasa por la línea de comandos de cmd (codex es un .cmd en Windows).
         cmd = [exe, "exec", "--skip-git-repo-check", "-s", "workspace-write", "-C", carpeta, "-o", ultimo]
         return (cmd + (["-m", modelo] if modelo else []) + ["-"]), encargo
+    if ia == "claude":
+        exe = shutil.which("claude")
+        if not exe:
+            raise Error("Claude Code (claude) no está en el PATH")
+        # Solo la configuración del proyecto (sin plugins, hooks ni MCP de la cuenta: nada de este mod dentro del
+        # agente), edición sin preguntar dentro de la copia y el encargo por stdin. Salida json: tokens y respuesta.
+        return [exe, "-p", "--output-format", "json", "--model", modelo, "--permission-mode", "acceptEdits",
+                "--allowedTools", CLAUDE_HERRAMIENTAS, "--setting-sources", "project,local",
+                "--strict-mcp-config"], encargo
     exe = shutil.which("agy")
     if not exe:
         raise Error("Antigravity (agy) no está instalado")
@@ -132,10 +144,13 @@ def _comando(ia, modelo, encargo, carpeta, ultimo):
 
 def delegar(datos, ia, modelo, encargo, archivos, proyecto, reparto, cuenta="", cuenta_dir="", extra=None):
     """Crea la copia aislada, reserva los archivos y lanza al agente en segundo plano.
-    cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME); vacío = la principal.
+    cuenta/cuenta_dir: cuenta extra de Codex (su carpeta va en CODEX_HOME) o de Claude (en CLAUDE_CONFIG_DIR);
+    vacío = la principal (Claude no tiene principal: es la que orquesta).
     extra: datos que se guardan con el trabajo (la estimación de cupo)."""
     if ia not in IAS:
-        raise Error("ia: codex, gemini o agy_claude")
+        raise Error("ia: codex, gemini, agy_claude o claude")
+    if ia == "claude" and not cuenta_dir:
+        raise Error("Claude solo se delega a una cuenta extra (la principal es la que ya está trabajando)")
     modelo = (modelo or reparto.get(ia) or "").strip()
     if ia != "codex" and not modelo:
         raise Error("falta el modelo")
@@ -226,7 +241,13 @@ def guardian(datos, tid):
     try:
         cmd, entrada = _comando(t["ia"], t["modelo"], texto, t["carpeta"], ultimo)
         env = dict(os.environ)
-        if t.get("cuenta_dir"):  # cuenta extra de Codex
+        if t["ia"] == "claude":
+            # Su cuenta, no la de la sesión que lo lanzó: fuera la clave de API (cobraría aparte) y las variables
+            # de la sesión de Claude Code de la que viene este proceso (plugins, punto de entrada...).
+            env = {k: v for k, v in env.items() if not k.startswith(("CLAUDE_CODE_", "CLAUDECODE", "ANTHROPIC_"))}
+            env["CLAUDE_CONFIG_DIR"] = t["cuenta_dir"]
+            t["cupo_antes"] = cupo.claude_usage(t["cuenta_dir"])
+        elif t.get("cuenta_dir"):  # cuenta extra de Codex
             env["CODEX_HOME"] = t["cuenta_dir"]
         if t["ia"] in cupo.AGY_GRUPO:  # para medir cuánto bajó el cupo
             t["cupo_antes"] = cupo.agy_usage()
@@ -246,6 +267,9 @@ def guardian(datos, tid):
         t.update(fin=time.time(), codigo=codigo, estado="terminado" if codigo == 0 else "fallido",
                  nota="" if codigo == 0 else f"el agente salió con código {codigo}")
         log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
+        r = cupo.salida_claude(log) if t["ia"] == "claude" else None
+        if r and r[2] and t["estado"] == "terminado":  # claude -p puede salir con 0 y un error en el json
+            t.update(estado="fallido", nota=("el agente terminó con error: " + r[1])[:300])
         if cupo.corte_por_cupo(log, codigo):
             # Se quedó sin cupo: lo que alcanzó a hacer sigue en la copia y otra cuenta puede terminarlo
             t.update(estado="sin_cupo", corte_por_cupo=True,
@@ -264,6 +288,8 @@ def guardian(datos, tid):
 
 
 def _carpeta_codex(t):
+    if t["ia"] == "claude":
+        return t.get("cuenta_dir", "")
     return t.get("cuenta_dir") or os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
 
 
@@ -271,6 +297,14 @@ def _medir(datos, t, jdir, ultimo):
     """Anota lo que gastó: tokens exactos y % de cada ventana de la cuenta."""
     if t["ia"] == "codex":
         t["mequiv"] = cupo.tokens_codex(_carpeta_codex(t), t["carpeta"], cupo.inicio(t))
+    elif t["ia"] == "claude":
+        t["cupo_despues"] = cupo.claude_usage(t["cuenta_dir"])
+        log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
+        r = cupo.salida_claude(log)
+        if r:
+            t["mequiv"] = r[0]
+            if r[1]:
+                open(ultimo, "w", encoding="utf-8").write(r[1])
     else:
         t["cupo_despues"] = cupo.agy_usage()
         log = open(os.path.join(jdir, "salida.log"), encoding="utf-8", errors="replace").read()
@@ -293,7 +327,9 @@ def continuar(datos, tid, ia, modelo, reparto, cuenta="", cuenta_dir=""):
     if not os.path.isdir(t.get("copia") or ""):
         raise Error("ya no hay copia de este trabajo")
     if ia not in IAS:
-        raise Error("ia: codex, gemini o agy_claude")
+        raise Error("ia: codex, gemini, agy_claude o claude")
+    if ia == "claude" and not cuenta_dir:
+        raise Error("Claude solo se delega a una cuenta extra (la principal es la que ya está trabajando)")
     modelo = (modelo or reparto.get(ia) or "").strip()
     if ia != "codex" and not modelo:
         raise Error("falta el modelo")

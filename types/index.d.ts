@@ -83,6 +83,8 @@ export type Reparto = {
   codex: string
   gemini: string
   agy_claude: string
+  /** Modelo para delegar a tus otras cuentas de Claude (ia «claude»). */
+  claude: string
   /**
    * Dónde se aplican las reglas: '' sin elegir todavía; 'proyecto': solo en las carpetas de `proyectos`;
    * 'sesion': solo en las sesiones donde se activan con /monitor reglas sesion.
