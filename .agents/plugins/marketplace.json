@@ -1,0 +1,12 @@
+{
+  "name": "monitor-codex",
+  "interface": { "displayName": "Monitor para Codex" },
+  "plugins": [
+    {
+      "name": "monitor",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

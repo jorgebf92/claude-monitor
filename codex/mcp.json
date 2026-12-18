@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "monitor": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["codex/server.py"],
+      "cwd": "."
+    }
+  }
+}

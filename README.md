@@ -1,24 +1,28 @@
 # Monitor: tus cuotas de IA y un reparto de trabajo que no se pisa
 
-Un mod para Claude Code que pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter, NVIDIA), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
+Un plugin para Claude Code y Codex. En Claude Code pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter, NVIDIA), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
 
-## Qué hace
+## Usar con Codex
+
+Codex puede consultar el monitor, controlar el recolector y el widget flotante, y usar herramientas de trabajo a través de la integración MCP. El panel integrado y los comandos `/monitor` y `/widget` que se describen abajo son específicos de Claude Code: en Codex puedes pedir las acciones en lenguaje natural. Consulta [CODEX.md](CODEX.md) para instalación, requisitos y diferencias.
+
+## Qué hace en Claude Code
 
 - **Panel Monitor** (`/monitor`): cuotas de 5 horas y semanales de cada servicio, con cuándo se renuevan; CPU, RAM, GPU y discos; salud del VPS. Se actualiza solo y no gasta tokens: los datos los recoge un pequeño programa en Python en tu equipo.
 - **Widget flotante** (`/widget`): el mismo monitor en una ventana siempre visible en el escritorio, con modo día y noche.
 - **Configuración guiada** (`/monitor setup`): revisa cada fuente con ✅ / ❌, dice el paso exacto para arreglar lo que falta e instala con un botón lo que se puede instalar.
 - **Reparto entre IAs**: eliges el modelo de cada servicio (con su consumo: muy bajo, bajo, medio, alto, muy alto) y desde qué porcentaje de cupo restante Claude pasa a modo ahorro. En ahorro, Claude solo planifica y revisa; el resto lo delega.
-- **Delegar sin pisarse**: cada encargo corre en su propia copia del proyecto (un worktree de git con rama propia, o una copia de la carpeta) y reserva los archivos que va a tocar. Dos trabajos nunca reservan el mismo archivo; al terminar, Claude revisa el diff y lo aplica solo si nadie cambió esos archivos mientras tanto. Cada delegación y cada cambio aplicado te piden permiso.
+- **Delegar sin pisarse**: cada encargo corre en su propia copia del proyecto (un worktree de git con rama propia, o una copia de la carpeta) y reserva los archivos que va a tocar. Monitor comprueba las reservas de los trabajos activos para reducir conflictos; al terminar, Claude revisa el diff antes de aplicarlo. Cada delegación y cada cambio aplicado te piden permiso.
 - **Varias cuentas** de Codex y de Claude, cada una con su carpeta.
 
-## Requisitos
+## Requisitos para Claude Code
 
 - Claude Code.
 - Python 3.9 o superior en el PATH (`python`, `python3` o `py`).
 - Paquetes de Python: `psutil` (obligatorio) y `Pillow` (para iconos y widget). El panel de configuración los instala con un botón.
 - Opcionales, según lo que uses: [Codex CLI](https://github.com/openai/codex), Antigravity CLI (`agy`), `google-colab-cli`, una clave de OpenRouter, una clave de NVIDIA ([build.nvidia.com](https://build.nvidia.com/settings/api-keys), gratis) con [opencode](https://opencode.ai) (`npm i -g opencode-ai`), un VPS accesible por `ssh`, y `git` para delegar.
 
-## Instalación
+## Instalación en Claude Code
 
 En una sesión de Claude Code en la terminal:
 
@@ -36,7 +40,7 @@ En la app de escritorio: botón **+** junto al cuadro de mensaje → **Plugins**
 
 Al instalar te pide, opcionalmente, tus claves de OpenRouter y de NVIDIA: se guardan cifradas y solo las usa el recolector local.
 
-## Actualizar
+## Actualizar en Claude Code
 
 Lo que ya instalaste es una copia de cuando lo instalaste. Para que se actualice solo, actívalo una vez: escribe `/plugin`, ve a la pestaña **Marketplaces**, elige `claude-monitor` y activa la actualización automática. Claude Code la revisa unos minutos después de tu primer mensaje de cada sesión y la versión nueva carga al abrir la siguiente sesión (o con `/reload-plugins`).
 
@@ -48,7 +52,7 @@ claude plugin update monitor@claude-monitor
 
 Luego reinicia Claude Code (o abre una sesión nueva) y, si usas el widget de escritorio, ciérralo y ábrelo con `/widget` dos veces: es un programa aparte y sigue con el código viejo mientras esté abierto. La versión instalada se ve con `claude plugin list`.
 
-## Primeros pasos
+## Primeros pasos en Claude Code
 
 **La forma fácil:** después de instalar, escribe a Claude:
 
@@ -82,7 +86,7 @@ Con el reparto activo, Claude recibe unas reglas con tus modelos elegidos y el o
 |---|---|
 | `opciones_delegar` | Lista tus cuentas con el cupo que les queda y los modelos con su consumo. Claude la usa para preguntarte con qué cuenta y modelo lanzar cada agente |
 | `estimar_cupo` | Antes de delegar, calcula cuánto cupo gastará el trabajo en esa cuenta y si alcanza. Si no alcanza, dice qué archivos caben ahora y en qué otra cuenta cabe el resto, para dividir el trabajo. Aprende de lo que gastó cada trabajo anterior. Se calibra con el plan de cada cuenta: Codex con el historial de sus sesiones y Antigravity con tus trabajos. Mientras no hay datos, lo avisa y Claude manda primero un trabajo pequeño para medir |
-| `delegar` | Manda un encargo a Codex, Gemini, Claude de Antigravity, otra cuenta tuya de Claude u opencode (sus agentes solo leen y editan, no corren comandos), con la cuenta y el modelo elegidos y los archivos que puede tocar |
+| `delegar` | Manda un encargo a Codex, Gemini, Claude de Antigravity, otra cuenta tuya de Claude u opencode, con la cuenta, el modelo y los archivos reservados |
 | `continuar_trabajo` | Si un trabajo se corta por falta de cupo, lo continúa con otra IA o cuenta sobre la misma copia, sin perder lo que ya hizo |
 | `trabajos` | Lista los trabajos o muestra uno: qué cambió y si tocó algo fuera de su reserva |
 | `trabajo_diff` | El diff de un trabajo, para revisarlo |
@@ -100,7 +104,9 @@ Con la clave de NVIDIA, Claude tiene además dos herramientas que no gastan cupo
 
 `hablar` necesita el paquete `nvidia-riva-client`. En `/monitor setup`, el botón **Instalar** de «Voz con NVIDIA» lo instala en un entorno aparte (`~/tools/riva-tts`), para no tocar los paquetes de tu Python. Pídelo así: «léeme esto en voz alta con Isabela» o «transcribe esta nota de voz».
 
-Al reservar, incluye también los archivos auxiliares que la tarea necesite (`__init__.py`, configuración): el agente respeta la reserva y no crea nada fuera de ella.
+Al reservar, incluye también los archivos auxiliares que la tarea necesite (`__init__.py`, configuración). La reserva se comunica al agente y Monitor revisa los cambios en la copia antes de aplicarlos; no impide por sí sola que el agente actúe fuera de ella.
+
+**Seguridad al delegar:** un worktree o una copia facilita revisar los cambios, pero no es una barrera de seguridad. Según el proveedor y sus permisos, un agente externo puede ejecutar comandos o actuar fuera de la copia. En particular, Monitor lanza Antigravity con `--dangerously-skip-permissions`, que omite sus confirmaciones de permisos. Esto puede afectar archivos, servicios o recursos accesibles desde la cuenta que ejecuta el agente, incluso antes de aplicar el diff. Delega solo tareas y proyectos de confianza y revisa los permisos del proveedor.
 
 El plugin trae además dos skills, que se instalan con él:
 
