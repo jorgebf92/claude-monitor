@@ -7,6 +7,10 @@ description: Orquesta una tarea grande repartiéndola entre tus IAs (Codex, Gemi
 
 Tú coordinas y revisas; el volumen lo hacen otras IAs con **su** cupo, no el tuyo. La tarea a orquestar es el argumento; si no hay argumento, pregunta cuál.
 
+## Seguimiento obligatorio
+
+El orquestador conserva la responsabilidad de cada encargo hasta revisar y entregar su resultado. Mientras el turno siga activo, consulta periódicamente el estado de los trabajos, comunica avances cuando corresponda y continúa con la revisión y verificación cuando terminen. No cierres el turno con trabajos en ejecución esperando que la persona vuelva a preguntar, salvo que haya pedido expresamente trabajo en segundo plano. Si no puedes mantener el seguimiento o recibir avisos, explica la limitación y el estado real; no prometas una notificación automática que no esté configurada. En un loop, conserva estas obligaciones entre iteraciones y no presentes como terminado un trabajo que siga en ejecución.
+
 ## Antes de empezar
 
 1. Comprueba que existen las herramientas `delegar`, `estimar_cupo`, `continuar_trabajo`, `trabajos`, `trabajo_diff`, `aplicar_trabajo` y `descartar_trabajo` (del plugin Monitor). Si no están, dilo y haz la tarea con subagentes normales, aplicando igual las reglas de abajo.
