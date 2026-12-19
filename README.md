@@ -1,10 +1,12 @@
 # Monitor: tus cuotas de IA y un reparto de trabajo que no se pisa
 
-Un plugin para Claude Code y Codex. En Claude Code pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter, NVIDIA), el estado de tu PC y de tu VPS. Y le da a Claude una herramienta para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
+Un plugin para **Claude Code**, **Codex** y **Google Antigravity / Antigravity IDE** (los tres arneses principales). Pone junto al chat un panel con lo que te queda en cada servicio de IA que pagas (Claude, Codex/ChatGPT, Gemini y Claude en Antigravity, Google Colab, OpenRouter, NVIDIA), el estado de tu PC y de tu VPS. Y da al agente herramientas para **repartir el trabajo entre esas IAs sin que se pisen**, gastando el cupo de cada cuenta en vez del tuyo.
 
-## Usar con Codex
+## Usar según tu arnés
 
-Codex puede consultar el monitor, controlar el recolector y el widget flotante, y usar herramientas de trabajo a través de la integración MCP. El panel integrado y los comandos `/monitor` y `/widget` que se describen abajo son específicos de Claude Code: en Codex puedes pedir las acciones en lenguaje natural. Consulta [CODEX.md](CODEX.md) para instalación, requisitos y diferencias.
+- **Claude Code:** sigue las secciones de abajo en este mismo documento y [CONFIGURAR.md](CONFIGURAR.md).
+- **Codex:** consulta [CODEX.md](CODEX.md) para instalarlo desde el marketplace de plugins de Codex y usar su servidor MCP y la skill `monitor-codex`.
+- **Google Antigravity y Antigravity IDE:** consulta [ANTIGRAVITY.md](ANTIGRAVITY.md) para instalar el plugin nativo con MCP App interactiva (`ui://monitor/app.html`), hooks de modo ahorro, delegación también a tu cuenta principal de Claude Code y la extensión visual `.vsix` (barra de estado y panel lateral) para Antigravity IDE.
 
 ## Qué hace en Claude Code
 

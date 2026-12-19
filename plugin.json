@@ -1,0 +1,18 @@
+{
+  "name": "claude-monitor",
+  "displayName": "Monitor IA & Reparto",
+  "version": "0.9.0",
+  "description": "Panel en vivo de cuotas de IA (Claude, Codex, Gemini/Claude en Antigravity, Colab, OpenRouter, NVIDIA), estado de PC y VPS sin gastar tokens, widget flotante de escritorio y reparto aislado de trabajo entre IAs sin que se pisen.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Abre el panel Monitor para ver mis cuotas de IA, el estado de mi PC y mi VPS",
+    "Configura el plugin Monitor paso a paso revisando qué fuentes tengo activas",
+    "Orquesta esta tarea repartiéndola entre mis IAs disponibles sin que se pisen"
+  ],
+  "author": {
+    "name": "jorgebf92 (conector Antigravity)",
+    "url": "https://github.com/jorgebf92"
+  },
+  "homepage": "https://github.com/jorgebf92/claude-monitor",
+  "repository": "https://github.com/jorgebf92/claude-monitor"
+}

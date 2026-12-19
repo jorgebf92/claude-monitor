@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "monitor": {
+      "command": "python",
+      "args": [
+        "${PLUGIN_ROOT}/antigravity/mcp_server.py"
+      ],
+      "env": {
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUTF8": "1",
+        "MONITOR_HOST": "antigravity",
+        "PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "PLUGIN_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

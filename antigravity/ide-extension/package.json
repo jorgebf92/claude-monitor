@@ -1,0 +1,84 @@
+{
+  "name": "claude-monitor-antigravity",
+  "displayName": "Monitor IA & Reparto (Antigravity IDE)",
+  "description": "Barra de estado en vivo, panel lateral Monitor (cuotas Claude, Codex, Gemini/Claude en Antigravity, Colab, OpenRouter, NVIDIA, PC y VPS sin gastar tokens), configuración guiada y control del widget flotante.",
+  "version": "0.9.0",
+  "publisher": "jorgebf92",
+  "license": "Apache-2.0",
+  "icon": "assets/logo.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claudeMonitorContainer",
+          "title": "Monitor IA & Reparto",
+          "icon": "assets/sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeMonitorContainer": [
+        {
+          "type": "webview",
+          "id": "claudeMonitor.sidebarView",
+          "name": "Monitor"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "claudeMonitor.openPanel",
+        "title": "Monitor: Abrir Panel junto al Editor",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "claudeMonitor.openSetup",
+        "title": "Monitor: Configurar (Setup y Diagnóstico)",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "claudeMonitor.toggleWidget",
+        "title": "Monitor: Encender / Apagar Widget Flotante de Escritorio",
+        "icon": "$(window)"
+      },
+      {
+        "command": "claudeMonitor.refreshNow",
+        "title": "Monitor: Actualizar Cuotas Ahora",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeMonitor.chooseScope",
+        "title": "Monitor: Reglas de Reparto entre IAs",
+        "icon": "$(organization)"
+      }
+    ],
+    "view/title": [
+      {
+        "command": "claudeMonitor.refreshNow",
+        "when": "view == claudeMonitor.sidebarView",
+        "group": "navigation@1"
+      },
+      {
+        "command": "claudeMonitor.openSetup",
+        "when": "view == claudeMonitor.sidebarView",
+        "group": "navigation@2"
+      },
+      {
+        "command": "claudeMonitor.toggleWidget",
+        "when": "view == claudeMonitor.sidebarView",
+        "group": "navigation@3"
+      }
+    ]
+  }
+}

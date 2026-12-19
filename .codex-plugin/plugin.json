@@ -1,6 +1,6 @@
 {
   "name": "monitor",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Cuotas de IA, estado del equipo y widget flotante para Codex.",
   "author": { "name": "jorgebf92" },
   "license": "Apache-2.0",

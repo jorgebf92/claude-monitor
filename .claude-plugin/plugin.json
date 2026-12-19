@@ -1,6 +1,6 @@
 {
   "name": "monitor",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Panel Monitor (PC, cuotas de IA y VPS) junto al chat, /monitor para abrirlo, /monitor setup para configurarlo y /widget para el widget flotante",
   "types": "./types/index.d.ts",
   "userConfig": {

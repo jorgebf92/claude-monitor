@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Monitor IA &amp; Reparto</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, var(--vscode-sideBar-background, #0f1216));
+    --card: var(--color-background-secondary, var(--vscode-editorWidget-background, #181d25));
+    --track: var(--color-background-tertiary, var(--vscode-progressBar-background-track, #28303c));
+    --fg: var(--color-text-primary, var(--vscode-foreground, #e8eaed));
+    --dim: var(--color-text-secondary, var(--vscode-descriptionForeground, #9aa3ad));
+    --border: var(--color-border-primary, var(--vscode-widget-border, rgba(140, 155, 175, 0.22)));
+    --ok: var(--color-text-success, #4ade80);
+    --warn: var(--color-text-warning, #facc15);
+    --bad: var(--color-text-danger, #f87171);
+    --acc: var(--color-text-info, var(--vscode-textLink-foreground, #60a5fa));
+    --btn-bg: rgba(128, 140, 160, 0.14);
+    --btn-hover: rgba(128, 140, 160, 0.25);
+    --input-bg: rgba(0, 0, 0, 0.18);
+    --font: var(--font-sans, var(--vscode-font-family, "Segoe UI", system-ui, -apple-system, sans-serif));
+  }
+
+  [data-theme="light"] {
+    --bg: var(--color-background-primary, #f3f5f8);
+    --card: var(--color-background-secondary, #ffffff);
+    --track: var(--color-background-tertiary, #dde3ec);
+    --fg: var(--color-text-primary, #1b1f24);
+    --dim: var(--color-text-secondary, #57616d);
+    --border: var(--color-border-primary, rgba(30, 45, 65, 0.14));
+    --ok: #15803d;
+    --warn: #b45309;
+    --bad: #dc2626;
+    --acc: #1d4ed8;
+    --btn-bg: rgba(30, 45, 65, 0.07);
+    --btn-hover: rgba(30, 45, 65, 0.14);
+    --input-bg: rgba(255, 255, 255, 0.9);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .wrap {
+    padding: 10px 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex-shrink: 0;
+  }
+  .dot.stale { background: var(--warn); }
+
+  .stamp {
+    color: var(--dim);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--btn-bg);
+    color: var(--dim);
+    white-space: nowrap;
+  }
+  .badge.ok { color: var(--ok); border-color: rgba(74, 222, 128, 0.35); }
+  .badge.warn { color: var(--warn); border-color: rgba(250, 204, 21, 0.35); }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--fg);
+    background: var(--btn-bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 9px;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  button:hover:not(:disabled) {
+    background: var(--btn-hover);
+  }
+  button:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  button.primary {
+    background: rgba(96, 165, 250, 0.18);
+    border-color: rgba(96, 165, 250, 0.45);
+    color: var(--acc);
+    font-weight: 600;
+  }
+  button.active-pill {
+    background: rgba(74, 222, 128, 0.16);
+    border-color: rgba(74, 222, 128, 0.45);
+    color: var(--ok);
+    font-weight: 600;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .sec-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 700;
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .sec-summary {
+    color: var(--dim);
+    font-size: 11.5px;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ico {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+    flex-shrink: 0;
+    vertical-align: middle;
+  }
+  .ico-txt {
+    display: inline-flex;
+    width: 16px;
+    justify-content: center;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 2px;
+  }
+
+  .row {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .row-main {
+    display: grid;
+    grid-template-columns: 18px minmax(105px, 138px) minmax(70px, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .row-label {
+    color: var(--dim);
+    font-size: 12.2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bar-track {
+    height: 7px;
+    background: var(--track);
+    border-radius: 999px;
+    overflow: hidden;
+    width: 100%;
+  }
+  .bar-track.empty {
+    background: transparent;
+  }
+
+  .bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 0.35s ease;
+  }
+
+  .row-val {
+    font-weight: 600;
+    font-size: 12.2px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .row-sub {
+    padding-left: 26px;
+    color: var(--dim);
+    font-size: 11px;
+  }
+
+  .c-ok { color: var(--ok); }
+  .c-warn { color: var(--warn); }
+  .c-bad { color: var(--bad); }
+  .c-acc { color: var(--acc); }
+  .c-dim { color: var(--dim); }
+  .c-fg { color: var(--fg); }
+
+  .bg-ok { background: var(--ok); }
+  .bg-warn { background: var(--warn); }
+  .bg-bad { background: var(--bad); }
+  .bg-acc { background: var(--acc); }
+  .bg-dim { background: var(--dim); }
+  .bg-fg { background: var(--fg); }
+
+  .notice {
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(96, 165, 250, 0.4);
+    background: rgba(96, 165, 250, 0.11);
+    color: var(--fg);
+    font-size: 12px;
+  }
+
+  .job-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 0;
+    border-top: 1px solid var(--border);
+  }
+  .job-item:first-of-type { border-top: none; }
+  .job-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .job-files {
+    padding-left: 16px;
+    color: var(--dim);
+    font-size: 11px;
+    word-break: break-word;
+  }
+
+  /* Setup styles */
+  .group-title {
+    font-weight: 700;
+    font-size: 12.5px;
+    margin-bottom: 3px;
+  }
+  .check-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 0;
+    border-top: 1px solid rgba(140, 155, 175, 0.1);
+  }
+  .check-row:first-of-type { border-top: none; }
+  .check-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .check-fix {
+    padding-left: 22px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: var(--warn);
+    font-size: 11.5px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .field label {
+    font-size: 11.5px;
+    color: var(--dim);
+    font-weight: 600;
+  }
+  .field-inline {
+    display: flex;
+    gap: 6px;
+  }
+  input[type="text"], input[type="password"], select {
+    flex: 1;
+    min-width: 0;
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--fg);
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 8px;
+  }
+  select option {
+    background: #181d25;
+    color: #e8eaed;
+  }
+  [data-theme="light"] select option {
+    background: #ffffff;
+    color: #1b1f24;
+  }
+
+  .caption {
+    font-size: 11px;
+    color: var(--dim);
+  }
+
+  .account-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    background: var(--btn-bg);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div class="card">
+    <span class="caption">Conectando con el recolector del Monitor…</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // =========================================================================
+  // Estado en memoria (sin localStorage: iframe aislado en MCP Apps)
+  // =========================================================================
+  const state = {
+    vista: "datos",
+    estado: null,
+    widgetEncendido: false,
+    iconos: {},
+    colapsadas: {},
+    reparto: null,
+    sesionActiva: false,
+    diag: null,
+    catalogo: null,
+    secretsStatus: {},
+    aviso: "",
+    busy: false,
+    esperandoCuenta: null,
+    faltan: [],
+    workspaceCwd: ""
+  };
+
+  // =========================================================================
+  // Puente Dual: VS Code Webview (Antigravity IDE) o MCP Apps SEP-1865
+  // =========================================================================
+  const isVsCodeWebview = typeof window.acquireVsCodeApi === "function";
+  const vscode = isVsCodeWebview ? window.acquireVsCodeApi() : null;
+
+  let rpcId = 1;
+  const pending = new Map();
+  let initialized = false;
+  let initialDataReceived = false;
+
+  function applyTheme(theme, vars) {
+    if (theme === "light" || theme === "dark") {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) {
+        if (typeof v === "string" && k.startsWith("--")) {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  function detectVsCodeTheme() {
+    if (document.body.classList.contains("vscode-light")) {
+      applyTheme("light");
+    } else if (document.body.classList.contains("vscode-dark") || document.body.classList.contains("vscode-high-contrast")) {
+      applyTheme("dark");
+    }
+  }
+
+  function sendPostMessage(payload) {
+    if (isVsCodeWebview) {
+      vscode.postMessage(payload);
+    } else if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, "*");
+    }
+  }
+
+  function rpcRequest(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = rpcId++;
+      pending.set(id, { resolve, reject });
+      sendPostMessage({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  function rpcNotify(method, params) {
+    sendPostMessage({ jsonrpc: "2.0", method, params: params || {} });
+  }
+
+  async function callServerTool(name, args) {
+    if (isVsCodeWebview) {
+      const id = rpcId++;
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        vscode.postMessage({ type: "callTool", id, name, arguments: args || {} });
+      });
+    }
+    return rpcRequest("tools/call", { name, arguments: args || {} });
+  }
+
+  function ingestPayload(sc) {
+    if (!sc || typeof sc !== "object") return;
+    initialDataReceived = true;
+    if (sc.vista === "datos" || sc.vista === "setup") state.vista = sc.vista;
+    if ("estado" in sc && sc.estado) state.estado = sc.estado;
+    if (typeof sc.widgetEncendido === "boolean") state.widgetEncendido = sc.widgetEncendido;
+    if (sc.iconos && typeof sc.iconos === "object") {
+      Object.assign(state.iconos, sc.iconos);
+    }
+    if (sc.reparto) state.reparto = sc.reparto;
+    if (typeof sc.sesionActiva === "boolean") state.sesionActiva = sc.sesionActiva;
+    if (sc.diag) state.diag = sc.diag;
+    if (sc.catalogo) {
+      state.catalogo = sc.catalogo;
+      if (sc.catalogo.reparto) state.reparto = sc.catalogo.reparto;
+    }
+    if (sc.secretsStatus) state.secretsStatus = sc.secretsStatus;
+    if (Array.isArray(sc.faltan)) state.faltan = sc.faltan;
+    if (sc.workspaceCwd) state.workspaceCwd = sc.workspaceCwd;
+    if (sc.cuentaVinculada) {
+      state.aviso = "Cuenta " + sc.cuentaVinculada + " vinculada al Monitor.";
+      state.esperandoCuenta = null;
+    }
+    render();
+  }
+
+  window.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object") return;
+
+    // Respuestas del puente de VS Code Webview
+    if (isVsCodeWebview && msg.type === "toolResult") {
+      const entry = pending.get(msg.id);
+      if (entry) {
+        pending.delete(msg.id);
+        entry.resolve(msg.result);
+      }
+      if (msg.push && msg.result && msg.result.structuredContent) {
+        ingestPayload(msg.result.structuredContent);
+      }
+      return;
+    }
+    if (isVsCodeWebview && msg.type === "setVista") {
+      if (msg.vista === "setup") {
+        openSetup();
+      } else {
+        state.vista = "datos";
+        render();
+      }
+      return;
+    }
+
+    // Protocolo JSON-RPC 2.0 de MCP Apps (SEP-1865)
+    if (msg.jsonrpc !== "2.0") return;
+
+    // Respuesta a una petición nuestra
+    if (msg.id !== undefined && !msg.method) {
+      const entry = pending.get(msg.id);
+      if (entry) {
+        pending.delete(msg.id);
+        if (msg.error) entry.reject(msg.error);
+        else entry.resolve(msg.result);
+      }
+      return;
+    }
+
+    // Peticiones del Host al Guest (ej. ping)
+    if (msg.id !== undefined && msg.method) {
+      if (msg.method === "ping" || msg.method === "ui/resource-teardown") {
+        sendPostMessage({ jsonrpc: "2.0", id: msg.id, result: {} });
+      } else {
+        sendPostMessage({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+      }
+      return;
+    }
+
+    // Notificaciones del Host al Guest
+    const p = msg.params || {};
+    if (msg.method === "ui/notifications/tool-input") {
+      const a = p.arguments || {};
+      if (a.vista === "setup" || a.vista === "datos") {
+        state.vista = a.vista;
+        render();
+      }
+    } else if (msg.method === "ui/notifications/tool-result") {
+      if (p.structuredContent) {
+        ingestPayload(p.structuredContent);
+      }
+    } else if (msg.method === "ui/notifications/host-context-changed") {
+      applyTheme(p.theme, p.styles && p.styles.variables);
+    }
+  });
+
+  // =========================================================================
+  // Acciones y Polling sin tokens
+  // =========================================================================
+  let pollInFlight = false;
+
+  async function pollOnce(forceIcons) {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const needIcons = forceIcons || Object.keys(state.iconos).length === 0;
+      const args = { incluir_iconos: needIcons };
+      if (state.esperandoCuenta) {
+        args.esperar_nombre = state.esperandoCuenta.nombre;
+        args.esperar_carpeta = state.esperandoCuenta.carpeta;
+      }
+      const res = await callServerTool("app_poll", args);
+      if (res && res.structuredContent) {
+        ingestPayload(res.structuredContent);
+      }
+    } catch (_e) {
+      // Ignorar fallos transitorios de refresco
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  async function loadSetupData(refrescarModelos) {
+    state.busy = true;
+    if (refrescarModelos) state.aviso = "Consultando catálogo de modelos de tus cuentas…";
+    render();
+    try {
+      const res = await callServerTool("app_setup_data", { refrescar_modelos: !!refrescarModelos });
+      if (res && res.structuredContent) {
+        ingestPayload(res.structuredContent);
+      }
+      if (refrescarModelos) state.aviso = "Catálogo de modelos actualizado.";
+    } catch (e) {
+      state.aviso = "No se pudo cargar la configuración: " + (e && e.message ? e.message : String(e));
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  async function openSetup() {
+    state.vista = "setup";
+    state.aviso = "";
+    render();
+    await loadSetupData(false);
+  }
+
+  async function runAction(accion, extraArgs, reloadSetup) {
+    state.busy = true;
+    state.aviso = "Ejecutando…";
+    render();
+    try {
+      const res = await callServerTool("app_action", Object.assign({ accion }, extraArgs || {}));
+      const sc = (res && res.structuredContent) || {};
+      if (typeof sc.widgetEncendido === "boolean") state.widgetEncendido = sc.widgetEncendido;
+      if (sc.secretsStatus) state.secretsStatus = sc.secretsStatus;
+      if (sc.esperandoCuenta) state.esperandoCuenta = sc.esperandoCuenta;
+      state.aviso = sc.aviso || "Listo.";
+      await pollOnce(false);
+      if (reloadSetup || state.vista === "setup") {
+        await loadSetupData(false);
+      }
+    } catch (e) {
+      state.aviso = "Error: " + (e && e.message ? e.message : String(e));
+    } finally {
+      state.busy = false;
+      render();
+    }
+  }
+
+  // =========================================================================
+  // Utilidades de renderizado DOM seguras
+  // =========================================================================
+  function esc(v) {
+    return String(v == null ? "" : v)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderIcon(imgName, fallbackEmoji) {
+    const b64 = imgName && state.iconos[imgName];
+    if (b64) {
+      return '<img class="ico" src="data:image/png;base64,' + b64 + '" alt="' + esc(imgName) + '" />';
+    }
+    const fb = fallbackEmoji && !String(fallbackEmoji).startsWith("logo:") ? fallbackEmoji : "•";
+    return '<span class="ico-txt">' + esc(fb) + "</span>";
+  }
+
+  function quotaLeft(clave) {
+    if (!state.estado || !Array.isArray(state.estado.secciones)) return null;
+    for (const s of state.estado.secciones) {
+      for (const f of s.filas || []) {
+        if (f.clave === clave && typeof f.pct === "number") return f.pct;
+      }
+    }
+    return null;
+  }
+
+  function isAhorro() {
+    const rep = state.reparto;
+    if (!rep) return false;
+    const umbral = Number(rep.umbral_pct || 30);
+    for (const k of ["gemini5", "gemini7", "agy3p5", "agy3p7"]) {
+      const q = quotaLeft(k);
+      if (q !== null && q < umbral) return true;
+    }
+    return false;
+  }
+
+  function isRepartoActive() {
+    const rep = state.reparto;
+    if (!rep) return false;
+    if (rep.alcance === "todas") return true;
+    if (rep.alcance === "sesion") return !!state.sesionActiva;
+    if (rep.alcance === "proyecto") return Array.isArray(rep.proyectos) && rep.proyectos.length > 0;
+    return false;
+  }
+
+  function formatJobQuota(t) {
+    const fmt = (n) => Number(n).toLocaleString("es", { maximumFractionDigits: 1 });
+    if (typeof t.tokens === "number") {
+      const k = t.tokens >= 1e6 ? fmt(t.tokens / 1e6) + " M" : fmt(t.tokens / 1e3) + " k";
+      return " · " + k + " tokens" + (t.costo_usd ? " · $" + fmt(t.costo_usd) : "");
+    }
+    const gasto = t.gasto_pct && t.gasto_pct.semana;
+    const est = t.estimado_pct && t.estimado_pct.semana && t.estimado_pct.semana.probable;
+    if (typeof gasto === "number") {
+      return " · gastó " + fmt(gasto) + " % sem" + (typeof est === "number" ? " (est. " + fmt(est) + ")" : "");
+    }
+    if (typeof est === "number") return " · est. " + fmt(est) + " % sem";
+    return "";
+  }
+
+  function renderDatosView() {
+    const dato = state.estado;
+    const rep = state.reparto || {};
+    const repActivo = isRepartoActive();
+    const ahorro = repActivo && isAhorro();
+    const badgeClass = !repActivo ? "" : ahorro ? "warn" : "ok";
+    const badgeTxt = !repActivo ? "Reparto off" : ahorro ? "Modo AHORRO" : "Reparto activo";
+
+    let html = '<div class="topbar">';
+    html += '<div class="brand">';
+    html += '<span class="dot ' + (dato ? "" : "stale") + '"></span>';
+    html += '<span class="stamp">' + esc(dato ? "actualizado " + String(dato.actualizado || "").slice(11) : "arrancando recolector…") + "</span>";
+    html += '<span class="badge ' + badgeClass + '">' + esc(badgeTxt) + "</span>";
+    html += "</div>";
+    html += '<div class="actions">';
+    html += '<button data-act="refresh" title="Actualizar cuotas ahora"' + (state.busy ? " disabled" : "") + '>↻</button>';
+    html += '<button data-act="go-setup"' + (state.busy ? " disabled" : "") + '>⚙ Configurar</button>';
+    html += '<button data-act="toggle-widget" class="' + (state.widgetEncendido ? "active-pill" : "") + '"' + (state.busy ? " disabled" : "") + '>';
+    html += esc(state.widgetEncendido ? "🪟 Widget ON" : "🪟 Widget flotante");
+    html += "</button>";
+    html += "</div></div>";
+
+    if (state.aviso) {
+      html += '<div class="notice">' + esc(state.aviso) + "</div>";
+    }
+
+    if (rep.alcance === "") {
+      html += '<div class="card">';
+      html += '<div style="font-weight:700">¿Quieres que Antigravity reparta el trabajo entre tus IAs?</div>';
+      html += '<div class="caption">Cuando a tu cuota le quede poco, el agente solo planifica y revisa, delegando el volumen a Codex, Claude Code, Gemini/Claude u opencode (NVIDIA gratis) sin pisarse archivos.</div>';
+      html += '<div class="actions" style="margin-top:4px">';
+      html += '<button class="primary" data-alcance="todas">En todas mis sesiones (recomendado)</button>';
+      html += '<button data-alcance="proyecto">Solo en este proyecto</button>';
+      html += '<button data-alcance="ninguna">No, gracias</button>';
+      html += "</div></div>";
+    }
+
+    if (!dato) {
+      html += '<div class="card">';
+      if (state.faltan && state.faltan.indexOf("psutil") !== -1) {
+        html += '<div class="c-warn">Falta el paquete <b>psutil</b>. Abre <b>Configurar</b> y pulsa Instalar.</div>';
+      } else {
+        html += '<div class="caption">Recogiendo primeras métricas de PC, cuotas de IA y VPS… (se actualiza cada 5 s sin gastar tokens).</div>';
+      }
+      html += "</div>";
+      return html;
+    }
+
+    const trabajos = Array.isArray(dato.trabajos) ? dato.trabajos : [];
+    if (trabajos.length > 0) {
+      html += '<div class="card"><div class="sec-title">⚡ Trabajando ahora</div>';
+      for (const t of trabajos) {
+        const stCol = t.estado === "corriendo" ? "c-acc" : t.estado === "terminado" ? "c-ok" : t.estado === "fallido" ? "c-bad" : t.estado === "sin_cupo" ? "c-warn" : "c-dim";
+        const stSym = t.estado === "corriendo" ? "●" : t.estado === "terminado" ? "✔" : t.estado === "fallido" ? "✖" : t.estado === "sin_cupo" ? "⏸" : "·";
+        const meta = (t.modelo ? t.modelo + " · " : "") + (t.cuenta ? "cuenta " + t.cuenta + " · " : "") + t.estado + " · " + t.minutos + " min · " + t.proyecto + formatJobQuota(t);
+        html += '<div class="job-item">';
+        html += '<div class="job-top"><span class="' + stCol + '">' + stSym + "</span><b>" + esc(t.ia) + '</b><span class="caption">' + esc(meta) + "</span></div>";
+        html += '<div class="job-files">→ ' + esc((t.archivos || []).join(", ")) + (t.nota ? " · " + esc(t.nota) : "") + "</div>";
+        html += "</div>";
+      }
+      html += "</div>";
+    }
+
+    for (const s of dato.secciones || []) {
+      const closed = !!state.colapsadas[s.id];
+      const resumenKeys = Array.isArray(s.resumen) ? s.resumen : [];
+      const resumenTxt = (s.filas || [])
+        .filter((f) => resumenKeys.indexOf(f.clave) !== -1)
+        .map((f) => String(f.txt || "").replace("queda ", ""))
+        .join(" · ");
+
+      html += '<div class="card">';
+      html += '<div class="sec-head" data-toggle-sec="' + esc(s.id) + '">';
+      html += '<div class="sec-title">' + renderIcon(s.img, s.icono) + "<span>" + (closed ? "▸ " : "▾ ") + esc(s.titulo) + "</span></div>";
+      if (closed) {
+        html += '<div class="sec-summary">' + esc(resumenTxt) + "</div>";
+      }
+      html += "</div>";
+
+      if (!closed) {
+        html += '<div class="rows">';
+        for (const f of s.filas || []) {
+          const niv = f.nivel || "fg";
+          const hasPct = typeof f.pct === "number";
+          const pctClamped = hasPct ? Math.max(0, Math.min(100, f.pct)) : 0;
+          html += '<div class="row">';
+          html += '<div class="row-main">';
+          html += renderIcon(f.img, f.icono);
+          html += '<div class="row-label" title="' + esc(f.titulo) + '">' + esc(f.titulo) + "</div>";
+          if (hasPct) {
+            html += '<div class="bar-track"><div class="bar-fill bg-' + esc(niv) + '" style="width:' + pctClamped + '%"></div></div>';
+          } else {
+            html += '<div class="bar-track empty"></div>';
+          }
+          html += '<div class="row-val c-' + esc(niv) + '">' + esc(f.txt) + "</div>";
+          html += "</div>";
+          if (f.sub) {
+            html += '<div class="row-sub">' + esc(f.sub) + "</div>";
+          }
+          html += "</div>";
+        }
+        html += "</div>";
+      }
+      html += "</div>";
+    }
+
+    return html;
+  }
+
+  function renderSelectModel(clave, titulo, lista, extras, actual) {
+    const opts = [];
+    const seen = new Set();
+    for (const e of extras || []) {
+      opts.push({ value: e.value, label: e.label });
+      seen.add(e.value);
+    }
+    for (const m of lista || []) {
+      const precio = m.precio ? " ($" + m.precio[0] + "/$" + m.precio[1] + ")" : "";
+      opts.push({ value: m.id, label: m.nombre + " · consumo " + m.consumo + precio });
+      seen.add(m.id);
+    }
+    if (actual && !seen.has(actual)) {
+      opts.unshift({ value: actual, label: actual + " (actual)" });
+    }
+    let h = '<div class="field"><label>' + esc(titulo) + '</label><select data-reparto-select="' + esc(clave) + '">';
+    for (const o of opts) {
+      h += '<option value="' + esc(o.value) + '"' + (String(o.value) === String(actual) ? " selected" : "") + ">" + esc(o.label) + "</option>";
+    }
+    h += "</select></div>";
+    return h;
+  }
+
+  function renderSetupView() {
+    let html = '<div class="topbar">';
+    html += '<div class="actions">';
+    html += '<button data-act="go-datos">← Volver al monitor</button>';
+    html += '<button data-act="recheck"' + (state.busy ? " disabled" : "") + '>↻ Revisar otra vez</button>';
+    html += "</div></div>";
+
+    if (state.aviso) {
+      html += '<div class="notice">' + esc(state.aviso) + "</div>";
+    }
+
+    const d = state.diag;
+    if (!d || !Array.isArray(d.diagnostico)) {
+      html += '<div class="card"><span class="caption">Revisando fuentes y herramientas instaladas…</span></div>';
+      return html;
+    }
+
+    const pendientes = d.diagnostico.filter((c) => c.ok === false).length;
+    html += '<div class="card"><span class="' + (pendientes ? "c-warn" : "c-ok") + '" style="font-weight:700">';
+    html += esc(pendientes ? pendientes + " punto(s) por arreglar" : "✅ Todo lo configurado funciona");
+    html += "</span></div>";
+
+    // Diagnóstico por grupos
+    const grupos = [];
+    for (const c of d.diagnostico) {
+      if (grupos.indexOf(c.grupo) === -1) grupos.push(c.grupo);
+    }
+    for (const g of grupos) {
+      html += '<div class="card"><div class="group-title">' + esc(g) + "</div>";
+      for (const c of d.diagnostico.filter((x) => x.grupo === g)) {
+        const mark = c.ok === true ? "✅" : c.ok === false ? "❌" : "➖";
+        const col = c.ok === true ? "c-ok" : c.ok === false ? "c-bad" : "c-dim";
+        html += '<div class="check-row"><div class="check-head">';
+        html += "<span>" + mark + '</span><b class="' + col + '">' + esc(c.nombre) + '</b><span class="caption">' + esc(c.detalle) + "</span>";
+        html += "</div>";
+        if (c.arreglo) {
+          html += '<div class="check-fix"><span>' + esc(c.arreglo) + "</span>";
+          if (c.instalar) {
+            html += '<button class="primary" data-instalar="' + esc(c.id) + '"' + (state.busy ? " disabled" : "") + ">Instalar</button>";
+          }
+          html += "</div>";
+        }
+        html += "</div>";
+      }
+      html += "</div>";
+    }
+
+    // Ajustes y Claves Secretas Locales
+    const val = d.valores || {};
+    const sec = state.secretsStatus || {};
+    html += '<div class="card"><div class="group-title">Ajustes y Claves Opcionales</div>';
+    const campos = [
+      ["vps_host", "Servidor VPS (alias de ~/.ssh/config)", "ej.: mi-vps"],
+      ["colab_unidades_mes", "Unidades de Colab al mes", "200"],
+      ["openrouter_alerta_usd", "Avisar si OpenRouter baja de (USD)", "5"],
+      ["intervalo_remoto_s", "Intervalo de lectura de cuotas (segundos, mín. 15)", "60"]
+    ];
+    for (const [k, lbl, ph] of campos) {
+      html += '<div class="field"><label>' + esc(lbl) + '</label><div class="field-inline">';
+      html += '<input type="text" id="cfg-' + esc(k) + '" value="' + esc(val[k] == null ? "" : val[k]) + '" placeholder="' + esc(ph) + '" />';
+      html += '<button data-save-cfg="' + esc(k) + '">Guardar</button></div></div>';
+    }
+
+    html += '<div class="field"><label>Clave de OpenRouter ' + (sec.openrouter_configured ? '<span class="c-ok">(configurada ✅)</span>' : '<span class="c-dim">(opcional)</span>') + '</label>';
+    html += '<div class="field-inline"><input type="password" id="sec-openrouter_key" placeholder="sk-or-v1-… (vacío para borrar)" />';
+    html += '<button data-save-sec="openrouter_key">Guardar clave</button></div></div>';
+
+    html += '<div class="field"><label>Clave de NVIDIA (build.nvidia.com, gratis) ' + (sec.nvidia_configured ? '<span class="c-ok">(configurada ✅)</span>' : '<span class="c-dim">(opcional)</span>') + '</label>';
+    html += '<div class="field-inline"><input type="password" id="sec-nvidia_key" placeholder="nvapi-… (también sirve opencode auth login -p nvidia)" />';
+    html += '<button data-save-sec="nvidia_key">Guardar clave</button></div>';
+    html += '<span class="caption">Las claves se guardan solo en tu equipo en ~/monitor-widget/.secrets_agy.json y nunca se envían al chat.</span></div>';
+    html += "</div>";
+
+    // Modelos y Reparto
+    const cat = state.catalogo;
+    html += '<div class="card"><div class="group-title">Modelos y Reparto entre IAs</div>';
+    if (!cat || !cat.modelos) {
+      html += '<span class="caption">Cargando lista de modelos disponibles…</span>';
+    } else {
+      const r = cat.reparto || {};
+      const alcance = r.alcance || "";
+      html += '<div class="field"><label>Alcance del reparto automático</label><div class="actions">';
+      html += '<button class="' + (alcance === "todas" ? "active-pill" : "") + '" data-alcance="todas">En todas mis sesiones</button>';
+      html += '<button class="' + (alcance === "proyecto" ? "active-pill" : "") + '" data-alcance="proyecto">Solo en este proyecto</button>';
+      html += '<button class="' + (alcance === "sesion" && state.sesionActiva ? "active-pill" : "") + '" data-alcance="sesion">Solo esta sesión</button>';
+      html += '<button class="' + (alcance === "ninguna" ? "active-pill" : "") + '" data-alcance="ninguna">Apagar</button>';
+      html += "</div></div>";
+
+      if (alcance === "proyecto" && Array.isArray(r.proyectos) && r.proyectos.length > 0) {
+        for (const p of r.proyectos) {
+          html += '<div class="account-item"><span class="caption">' + esc(p) + '</span><button data-del-proy="' + esc(p) + '">Quitar</button></div>';
+        }
+      }
+
+      const orqModels = [].concat(
+        (cat.modelos.agy || []).filter((m) => m.orquestador),
+        (cat.modelos.claude || []).filter((m) => m.orquestador)
+      );
+      html += renderSelectModel("orquestador", "Orquestador principal", orqModels, [], r.orquestador);
+      html += renderSelectModel(
+        "umbral_pct",
+        "Pasar a modo AHORRO cuando quede menos de",
+        [],
+        [10, 20, 30, 40, 50].map((n) => ({ value: String(n), label: n + " % (5 h o semanal)" })),
+        String(r.umbral_pct || 30)
+      );
+      html += renderSelectModel("codex", "Codex (cuenta de ChatGPT)", cat.modelos.codex || [], [{ value: "", label: "El predeterminado de Codex" }], r.codex || "");
+      html += renderSelectModel("gemini", "Gemini en Antigravity", (cat.modelos.agy || []).filter((m) => m.id.indexOf("gemini") === 0), [], r.gemini || "");
+      html += renderSelectModel("agy_claude", "Claude en Antigravity (cupo de Google)", (cat.modelos.agy || []).filter((m) => m.id.indexOf("claude-") === 0), [], r.agy_claude || "");
+      html += renderSelectModel("claude", "Cuentas de Claude Code (principal y extras)", cat.modelos.claude || [], [], r.claude || "");
+
+      const ocModels = cat.modelos.opencode || [];
+      const pagoOc = val.opencode_pago === true;
+      if (ocModels.length > 0) {
+        html += renderSelectModel(
+          "opencode",
+          "opencode (NVIDIA gratis sin tope de tokens y otros)",
+          ocModels.filter((m) => !m.pago || pagoOc),
+          [{ value: "", label: "El primero gratis (NVIDIA primero)" }],
+          r.opencode || ""
+        );
+      }
+      if (ocModels.some((m) => m.pago)) {
+        html += '<div class="field"><label>Modelos de pago en opencode</label><select data-cfg-select="opencode_pago">';
+        html += '<option value="false"' + (!pagoOc ? " selected" : "") + ">No: solo los gratis (recomendado)</option>";
+        html += '<option value="true"' + (pagoOc ? " selected" : "") + ">Sí: permitir también los de pago</option>";
+        html += "</select></div>";
+      }
+
+      for (const av of cat.modelos.avisos || []) {
+        html += '<div class="caption c-warn">⚠ ' + esc(av) + "</div>";
+      }
+      html += '<div class="actions"><button data-act="refresh-models"' + (state.busy ? " disabled" : "") + ">↻ Volver a consultar qué modelos tengo</button></div>";
+    }
+    html += "</div>";
+
+    // Cuentas Extra
+    const cuentas = d.cuentas || { claude: [], codex: [] };
+    html += '<div class="card"><div class="group-title">Cuentas extra de Claude y Codex</div>';
+    html += '<span class="caption">En Antigravity ya puedes delegar directamente a tu cuenta principal de Claude Code (~/.claude) sin gastar tu cuota de Google. Además puedes vincular cuentas adicionales:</span>';
+
+    html += '<div class="field" style="margin-top:4px"><label>Vincular otra cuenta de Claude (abre terminal de login)</label><div class="field-inline">';
+    html += '<input type="text" id="prep-claude-name" placeholder="Nombre de una palabra (ej.: Trabajo)" />';
+    html += '<button class="primary" data-act="prep-claude">Abrir login y vincular</button></div></div>';
+
+    for (const [tipo, label, envVar] of [["claude", "Claude", "CLAUDE_CONFIG_DIR"], ["codex", "Codex (ChatGPT)", "CODEX_HOME"]]) {
+      const lista = cuentas[tipo] || [];
+      html += '<div style="font-weight:600;margin-top:6px">Cuentas extra de ' + esc(label) + "</div>";
+      if (lista.length === 0) {
+        html += '<span class="caption">Ninguna cuenta extra registrada.</span>';
+      }
+      for (const c of lista) {
+        html += '<div class="account-item"><span><b>' + esc(c.nombre) + '</b> <span class="caption">(' + esc(c.dir) + ')</span></span>';
+        html += '<button data-del-cuenta="' + esc(tipo + "|" + c.nombre) + '">Quitar</button></div>';
+      }
+      html += '<div class="field"><div class="field-inline">';
+      html += '<input type="text" id="add-' + esc(tipo) + '" placeholder="Nombre = carpeta (ej.: Trabajo = ~/.' + esc(tipo) + '-trabajo)" />';
+      html += '<button data-add-cuenta="' + esc(tipo) + '">Añadir carpeta</button></div>';
+      html += '<span class="caption">Variable de sesión: ' + esc(envVar) + "</span></div>";
+    }
+    html += "</div>";
+
+    return html;
+  }
+
+  function render() {
+    const root = document.getElementById("app");
+    if (!root) return;
+    root.innerHTML = state.vista === "setup" ? renderSetupView() : renderDatosView();
+  }
+
+  // =========================================================================
+  // Delegación de Eventos UI
+  // =========================================================================
+  document.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-act],[data-toggle-sec],[data-alcance],[data-instalar],[data-save-cfg],[data-save-sec],[data-del-proy],[data-add-cuenta],[data-del-cuenta]");
+    if (!btn) return;
+
+    if (btn.hasAttribute("data-toggle-sec")) {
+      const sid = btn.getAttribute("data-toggle-sec");
+      state.colapsadas[sid] = !state.colapsadas[sid];
+      render();
+      return;
+    }
+    if (btn.hasAttribute("data-alcance")) {
+      const alc = btn.getAttribute("data-alcance");
+      runAction("reparto_set", { clave: "alcance", valor: alc, carpeta: state.workspaceCwd || "" });
+      return;
+    }
+    if (btn.hasAttribute("data-instalar")) {
+      runAction("instalar", { clave: btn.getAttribute("data-instalar") }, true);
+      return;
+    }
+    if (btn.hasAttribute("data-save-cfg")) {
+      const k = btn.getAttribute("data-save-cfg");
+      const inp = document.getElementById("cfg-" + k);
+      if (inp) runAction("config_set", { clave: k, valor: inp.value }, true);
+      return;
+    }
+    if (btn.hasAttribute("data-save-sec")) {
+      const k = btn.getAttribute("data-save-sec");
+      const inp = document.getElementById("sec-" + k);
+      if (inp) {
+        const val = inp.value;
+        inp.value = "";
+        runAction("secret_set", { clave: k, valor: val }, true);
+      }
+      return;
+    }
+    if (btn.hasAttribute("data-del-proy")) {
+      runAction("reparto_proyecto_del", { carpeta: btn.getAttribute("data-del-proy") }, true);
+      return;
+    }
+    if (btn.hasAttribute("data-add-cuenta")) {
+      const tipo = btn.getAttribute("data-add-cuenta");
+      const inp = document.getElementById("add-" + tipo);
+      if (inp && inp.value.indexOf("=") !== -1) {
+        const parts = inp.value.split("=");
+        const nombre = parts[0].trim();
+        const carpeta = parts.slice(1).join("=").trim();
+        runAction("cuenta_add", { tipo, nombre, carpeta }, true);
+      } else {
+        state.aviso = "Usa el formato: Nombre = carpeta (ej.: Trabajo = ~/.claude-trabajo)";
+        render();
+      }
+      return;
+    }
+    if (btn.hasAttribute("data-del-cuenta")) {
+      const [tipo, nombre] = btn.getAttribute("data-del-cuenta").split("|");
+      runAction("cuenta_del", { tipo, nombre }, true);
+      return;
+    }
+
+    const act = btn.getAttribute("data-act");
+    if (act === "refresh") runAction("actualizar");
+    else if (act === "go-setup") openSetup();
+    else if (act === "go-datos") { state.vista = "datos"; state.aviso = ""; render(); }
+    else if (act === "toggle-widget") runAction("widget", { encender: !state.widgetEncendido });
+    else if (act === "recheck") runAction("actualizar", {}, true);
+    else if (act === "refresh-models") loadSetupData(true);
+    else if (act === "prep-claude") {
+      const inp = document.getElementById("prep-claude-name");
+      if (inp && inp.value.trim()) {
+        runAction("cuenta_preparar", { nombre: inp.value.trim() }, true);
+      } else {
+        state.aviso = "Escribe un nombre corto para la cuenta (ej.: Trabajo).";
+        render();
+      }
+    }
+  });
+
+  document.addEventListener("change", (ev) => {
+    const sel = ev.target;
+    if (sel.hasAttribute("data-reparto-select")) {
+      const k = sel.getAttribute("data-reparto-select");
+      runAction("reparto_set", { clave: k, valor: sel.value }, true);
+    } else if (sel.hasAttribute("data-cfg-select")) {
+      const k = sel.getAttribute("data-cfg-select");
+      runAction("config_set", { clave: k, valor: sel.value }, true);
+    }
+  });
+
+  // =========================================================================
+  // Arranque y Auto-Resize
+  // =========================================================================
+  async function boot() {
+    if (isVsCodeWebview) {
+      detectVsCodeTheme();
+      const obs = new MutationObserver(detectVsCodeTheme);
+      obs.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      initialized = true;
+      await pollOnce(true);
+    } else {
+      try {
+        const initRes = await rpcRequest("ui/initialize", {
+          protocolVersion: "2026-01-26",
+          appInfo: { name: "Monitor", version: "0.9.0" },
+          appCapabilities: {}
+        });
+        initialized = true;
+        if (initRes && initRes.hostContext) {
+          applyTheme(initRes.hostContext.theme, initRes.hostContext.styles && initRes.hostContext.styles.variables);
+        }
+        rpcNotify("ui/notifications/initialized", {});
+      } catch (_e) {
+        initialized = true;
+      }
+
+      if (typeof ResizeObserver !== "undefined") {
+        let lastH = 0;
+        const ro = new ResizeObserver(() => {
+          const h = Math.ceil(document.documentElement.scrollHeight);
+          const w = Math.ceil(document.documentElement.scrollWidth);
+          if (Math.abs(h - lastH) > 2) {
+            lastH = h;
+            rpcNotify("ui/notifications/size-changed", { width: w, height: h });
+          }
+        });
+        ro.observe(document.body);
+      }
+
+      setTimeout(() => {
+        if (!initialDataReceived) pollOnce(true);
+      }, 250);
+    }
+
+    setInterval(() => {
+      if (initialized) pollOnce(false);
+    }, 5000);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>

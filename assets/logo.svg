@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a2230"/>
+      <stop offset="100%" stop-color="#0f141d"/>
+    </linearGradient>
+    <linearGradient id="bar1" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+    <linearGradient id="bar2" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#60a5fa"/>
+    </linearGradient>
+    <linearGradient id="bar3" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#facc15"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="208" height="208" rx="44" fill="url(#bgGrad)" stroke="#60a5fa" stroke-opacity="0.45" stroke-width="6"/>
+  <rect x="62" y="108" width="32" height="78" rx="10" fill="url(#bar1)"/>
+  <rect x="112" y="68" width="32" height="118" rx="10" fill="url(#bar2)"/>
+  <rect x="162" y="128" width="32" height="58" rx="10" fill="url(#bar3)"/>
+  <line x1="52" y1="202" x2="204" y2="202" stroke="#9aa3ad" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="192" cy="64" r="11" fill="#4ade80"/>
+</svg>

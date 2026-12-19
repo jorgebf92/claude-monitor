@@ -55,6 +55,17 @@ def clave_opencode(proveedor):
     return ""
 
 
+SECRETS_AGY_FILE = os.environ.get("MONITOR_SECRETS_FILE") or os.path.join(DATOS, ".secrets_agy.json")
+
+
+def _claves_secretas_agy():
+    try:
+        d = json.load(open(SECRETS_AGY_FILE, encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
 def cargar_cfg():
     """Lee config.json (se relee en cada ciclo: los cambios del panel se aplican sin reiniciar).
     La clave de OpenRouter que pasa el plugin (opción secreta) manda sobre la del archivo."""
@@ -64,11 +75,14 @@ def cargar_cfg():
         nuevo = dict(CFG_DEFECTO)
         if not os.path.exists(CFG_FILE):
             json.dump(nuevo, open(CFG_FILE, "w", encoding="utf-8"), indent=1)
-    if os.environ.get("MONITOR_OPENROUTER_KEY"):
-        nuevo["openrouter_api_key"] = os.environ["MONITOR_OPENROUTER_KEY"]
-    # NVIDIA: la opción del plugin, NVIDIA_API_KEY del sistema o la que guardó `opencode auth login`;
+    sec = _claves_secretas_agy()
+    or_key = os.environ.get("MONITOR_OPENROUTER_KEY") or str(sec.get("openrouter_key") or "").strip()
+    if or_key:
+        nuevo["openrouter_api_key"] = or_key
+    # NVIDIA: la opción del plugin, secretos locales de Antigravity, NVIDIA_API_KEY o `opencode auth login`;
     # nunca se escribe en config.json
-    nuevo["nvidia_api_key"] = (os.environ.get("MONITOR_NVIDIA_KEY") or os.environ.get("NVIDIA_API_KEY")
+    nv_sec = str(sec.get("nvidia_key") or "").strip()
+    nuevo["nvidia_api_key"] = (os.environ.get("MONITOR_NVIDIA_KEY") or nv_sec or os.environ.get("NVIDIA_API_KEY")
                                or clave_opencode("nvidia"))
     CFG.clear()
     CFG.update(nuevo)
@@ -1783,8 +1797,10 @@ def _version(mid):
 
 
 def puede_orquestar(mid):
-    """Opus 5.5 o superior, y Fable/Mythos 5.2 o superior."""
+    """Opus 5.5 o superior, Fable/Mythos 5.2 o superior, y modelos principales de Antigravity."""
     f = _familia(mid)
+    if f in ("orchestrator", "carbon", "neon"):
+        return True
     return (f == "opus" and _version(mid) >= (5, 5)) or (f in ("fable", "mythos") and _version(mid) >= (5, 2))
 
 
@@ -1897,7 +1913,7 @@ def modelos(refrescar=False):
             out["avisos"].append(aviso)
         out[empresa] = [{"id": i, "nombre": n, "consumo": nivel_consumo(i, d),
                          "precio": _precio(i), "uso": USOS.get(_familia(i), "") or d[:60],
-                         "orquestador": empresa == "claude" and puede_orquestar(i)} for i, n, d in lista]
+                         "orquestador": empresa in ("claude", "agy") and puede_orquestar(i)} for i, n, d in lista]
     lista, aviso = _modelos_opencode()
     if aviso and shutil.which("opencode"):
         out["avisos"].append(aviso)
@@ -1908,31 +1924,45 @@ def modelos(refrescar=False):
     return out
 
 
+def cuentas_claude_delegables():
+    """En Claude Code solo las cuentas extra; desde Antigravity también la cuenta principal (~/.claude) si tiene sesión."""
+    todas = cuentas("claude")
+    extra = todas[1:]
+    if os.environ.get("MONITOR_HOST") == "antigravity" and todas:
+        _, carpeta_p, _ = todas[0]
+        if sesion_claude(carpeta_p):
+            return [("", carpeta_p, "principal")] + extra
+    return extra
+
+
 def cuenta_delegar(ia, nombre):
     """Cuenta con la que corre un trabajo: (nombre, carpeta). Vacío = la principal.
-    Codex y Claude tienen cuentas extra (Claude solo esas: la principal es la que orquesta); Antigravity usa la
+    Codex y Claude tienen cuentas extra (en Antigravity también vale la principal de Claude); Antigravity usa la
     sesión abierta en agy."""
     import trabajos
     nombre = (nombre or "").strip()
     if ia == "opencode":  # sin cuentas: usa los proveedores que tenga opencode (y la clave de NVIDIA del plugin)
         return "", ""
-    extra = cuentas(ia)[1:] if ia in ("codex", "claude") else []
+    disp = cuentas_claude_delegables() if ia == "claude" else (cuentas(ia)[1:] if ia == "codex" else [])
     if ia == "claude":
         if nombre.lower() in ("", "principal"):
-            if len(extra) == 1:  # una sola cuenta extra: esa
-                return extra[0][2], extra[0][1]
-            raise trabajos.Error("di con qué cuenta extra de Claude: "
-                                 + (", ".join(n for _, _, n in extra) or "no hay ninguna; añádela en /monitor setup"))
+            for _, carpeta_p, n_p in disp:
+                if n_p == "principal":
+                    return "principal", carpeta_p
+            if len(disp) == 1:  # una sola cuenta disponible: esa
+                return disp[0][2], disp[0][1]
+            raise trabajos.Error("di con qué cuenta de Claude: "
+                                 + (", ".join(n for _, _, n in disp) or "no hay ninguna con sesión; inicia sesión en `claude` o añádela en Configurar"))
     elif nombre.lower() in ("", "principal"):
         return "", ""
     if ia not in ("codex", "claude"):
         raise trabajos.Error("Antigravity usa la cuenta con la que está abierta la sesión de agy: no se elige cuenta")
-    for _, carpeta, n in extra:
+    for _, carpeta, n in disp:
         if n.lower() == nombre.lower():
             return n, carpeta
     nom = "Codex" if ia == "codex" else "Claude"
     raise trabajos.Error(f"no hay una cuenta de {nom} «{nombre}». Cuentas: "
-                         + ", ".join((["principal"] if ia == "codex" else []) + [n for _, _, n in extra]))
+                         + ", ".join((["principal"] if ia == "codex" else []) + [n for _, _, n in disp]))
 
 
 def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
@@ -1960,7 +1990,8 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
         modelo_ = (modelo_ or rep_.get(ia_) or "").strip()
         lista = m.get({"codex": "codex", "claude": "claude"}.get(ia_, "agy")) or []
         nivel = next((x["consumo"] for x in lista if x["id"] == modelo_), "medio")
-        e = cupo.estimar(cuotas, ia_, modelo_, nivel, "@" + nombre if nombre else "",
+        suf_est = "" if not nombre or nombre == "principal" else "@" + nombre
+        e = cupo.estimar(cuotas, ia_, modelo_, nivel, suf_est,
                          carpeta or cuentas("codex")[0][1], cache, hist, proyecto, archivos_, encargo)
         return {"ia": ia_, "cuenta": nombre or ("principal" if ia_ == "codex" else "Antigravity"),
                 "modelo": modelo_ or "el de Codex", **e}
@@ -1974,7 +2005,7 @@ def estimar_trabajo(ia, modelo, proyecto, archivos, encargo, cuenta_nom=""):
         if shutil.which("agy"):
             otras += [("gemini", "", ""), ("agy_claude", "", "")]
         if shutil.which("claude"):
-            otras += [("claude", n, c) for _, c, n in cuentas("claude")[1:]]
+            otras += [("claude", n, c) for _, c, n in cuentas_claude_delegables()]
         est["el_resto_cabe_en"] = []
         for ia2, n2, c2 in otras:
             if (ia2, n2) == (ia, nombre):
@@ -2060,9 +2091,9 @@ def opciones_delegar():
         out["agy_claude"] = {"cuentas": [{"cuenta": "Antigravity", **cupo("agy3p5", "agy3p7")}],
                              "modelos": lista([x for x in agy if x["id"].startswith("claude-")]),
                              "modelo_por_defecto": r.get("agy_claude")}
-    extra = cuentas("claude")[1:]
-    if extra and shutil.which("claude"):  # otras cuentas tuyas de Claude: cada una con su cupo
-        out["claude"] = {"cuentas": [{"cuenta": n, **cupo("claude5" + s, "claude7" + s)} for s, _, n in extra],
+    disp_cl = cuentas_claude_delegables()
+    if disp_cl and shutil.which("claude"):  # cuentas tuyas de Claude (en Antigravity incluye la principal si tiene sesión)
+        out["claude"] = {"cuentas": [{"cuenta": n, **cupo("claude5" + s, "claude7" + s)} for s, _, n in disp_cl],
                          "modelos": lista(m.get("claude") or []), "modelo_por_defecto": r.get("claude")}
     oc = m.get("opencode") or []
     if shutil.which("opencode") and oc:  # sin cupo: los gratis no tienen tope; los de pago cobran por uso
@@ -2194,6 +2225,9 @@ def ctl(accion, mantener_datos=False, args=()):
     elif accion == "actualizar":
         open(BANDERA, "w").close()
         return {**info, "ok": True}
+    elif accion == "iconos":
+        exportar_iconos()
+        return {**info, "ok": True, "iconos_dir": os.path.join(DATOS, "iconos")}
     elif accion == "diagnostico":
         return {**info, "diagnostico": diagnostico(), "valores": {k: CFG.get(k) for k in CLAVES_EDITABLES},
                 "cuentas": {t: [{"nombre": n, "dir": c} for _, c, n in cuentas(t)[1:]] for t in ("claude", "codex")}}

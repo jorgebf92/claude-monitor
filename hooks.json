@@ -1,0 +1,18 @@
+{
+  "claude-monitor-reparto": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python antigravity/monitor_hook.py || python3 antigravity/monitor_hook.py",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python antigravity/monitor_hook.py || python3 antigravity/monitor_hook.py",
+        "timeout": 10
+      }
+    ]
+  }
+}
